@@ -14,10 +14,10 @@
       "can_upload": true,
       "requires_spacing_sleep": false,
       "spacing_sleep_seconds": 0,
-      "elapsed_hours": 145.1,
+      "elapsed_hours": 27.47,
       "min_spacing_hours": 24.0,
       "remaining_hours": 0.0,
-      "recommendation": "\u2705 24-Hour Spacing Cleared: Active video has been up for 145.1h (>= 24h). Evaluating performance under Layer 1 & Layer 2."
+      "recommendation": "\u2705 24-Hour Spacing Cleared: Active video has been up for 27.5h (>= 24h). Evaluating performance under Layer 1 & Layer 2."
     },
     "layer1": {
       "layer": 1,
@@ -25,37 +25,38 @@
       "can_upload": true,
       "requires_timer": false,
       "timer_seconds": 3600,
-      "total_views": 2,
-      "elapsed_hours": 145.1,
+      "total_views": 4,
+      "elapsed_hours": 27.47,
       "threshold_views": 2000,
       "window_hours": 24.0,
       "is_early_window": false,
       "has_early_momentum": false,
       "is_near_threshold": false,
-      "recommendation": "Video is past the initial 24h window (145.1h elapsed). Layer 1 passed; evaluating under Layer 2."
+      "recommendation": "Video is past the initial 24h window (27.5h elapsed). Layer 1 passed; evaluating under Layer 2."
     },
     "layer2": {
       "decision": "UPLOAD_CLEARED",
       "can_upload": true,
-      "consecutive_hours_below": 2,
+      "consecutive_hours_below": 3,
       "required_hours": 24,
       "threshold": 2500,
       "current_hourly_rate": 0,
       "peak_hourly_rate": 0,
-      "total_candles": 2,
+      "total_candles": 3,
       "recommendation": "Active Short velocity (0 views/hr, peak: 0/hr) is below 2,500 views/hr threshold. Cleared to upload next video."
     }
   },
   "hourly_candles": [
     0,
+    0,
     0
   ],
   "last_snapshot": {
-    "video_id": "bKbDu7KrjTU",
-    "title": "Florida in GTA 6 is Completely Out of Pocket \ud83d\udea8 #Shorts",
-    "total_views": 2,
-    "timestamp": "2026-11-30T06:16:35.597899+00:00",
+    "video_id": "yxKDxehBiBk",
+    "title": "Get STRONGER FAST in GTA 6! (Secret Workout) #Shorts #GTA6",
+    "total_views": 4,
+    "timestamp": "2026-12-01T09:45:41.389841+00:00",
     "hourly_velocity": 0,
-    "elapsed_hours": 145.1
+    "elapsed_hours": 27.47
   }
 }

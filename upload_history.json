@@ -32,5 +32,17 @@
     "layout": "stack",
     "timestamp": "2026-12-01T09:45:42Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "UPWl4HPpsco",
+    "title": "The CREEPIEST Secret in GTA 6! (Snake Mystery) #Shorts #GTA6",
+    "url": "https://youtube.com/shorts/UPWl4HPpsco",
+    "source_url": "https://www.twitch.tv/videos/2946140806",
+    "video_path": "clips/01_viceprint/viceprint_tw_2946140806.mp4",
+    "privacy": "public",
+    "mode": "viceprint",
+    "layout": "viceprint",
+    "timestamp": "2026-12-02T16:39:20Z",
+    "status": "uploaded"
   }
 ]

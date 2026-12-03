@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
-24-Hour Spacing Pre-flight Gate (Layer 0 front-runner for the Hypit pipeline).
+Upload Spacing Pre-flight Gate (Layer 0 front-runner for the Hypit pipeline).
 
 Reuses candle_gate.CandleGate.evaluate_upload_spacing() so the workflow can
 skip the entire expensive pipeline (tests, TTS, PO token, 5-tier download,
-render) when fewer than 24 hours have elapsed since the last successful
-YouTube upload — instead of discovering that at the upload step.
+render) when fewer than MIN_UPLOAD_SPACING_HOURS (20h floor) have elapsed since
+the last successful YouTube upload — instead of discovering that at the upload
+step. 20h, not 24h: the pipeline starts ~1h before the fixed 1:00 PM ET slot,
+about 23h after yesterday's upload (22h on the spring-forward day), so a 24h
+floor would skip the slot every other day.
 
 Decision matrix (fail-open by design, mirroring candle_gate.py):
   - no history / no valid entries / parse error  -> proceed (fail-open)
-  - elapsed >= 24h                               -> proceed
+  - elapsed >= floor (20h)                       -> proceed
   - remaining <= 30 min                          -> inline sleep, then proceed
   - otherwise                                    -> skip pipeline (proceed=false)
 
@@ -25,10 +28,10 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from candle_gate import CandleGate
+from candle_gate import CandleGate, MIN_UPLOAD_SPACING_HOURS
 
 DEFAULT_HISTORY = Path(__file__).resolve().parent / "upload_history.json"
-DEFAULT_MIN_SPACING_HOURS = 24.0
+DEFAULT_MIN_SPACING_HOURS = MIN_UPLOAD_SPACING_HOURS  # 20h floor, see candle_gate
 DEFAULT_MAX_INLINE_WAIT_HOURS = 0.5
 HARD_SLEEP_CAP_SECONDS = 1900  # defensive: below the preflight job's 45-min timeout
 
@@ -191,7 +194,7 @@ def main() -> int:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write(f"### 🕯️ 24-Hour Spacing Pre-flight\n\n"
+            f.write(f"### 🕯️ {DEFAULT_MIN_SPACING_HOURS:.0f}-Hour Spacing Pre-flight\n\n"
                     f"{icon} — elapsed **{result['elapsed_hours']}h** since last upload "
                     f"(`{result['last_video_id']}`)\n\n> {result['reason']}\n")
     return 0

@@ -1,13 +1,16 @@
 name: Auto-Clip Top Game Streams
 
-# Daily at 4:00 PM US Eastern (New York), DST-safe: GitHub cron is UTC, so both
-# 20:00 UTC (summer, EDT) and 21:00 UTC (winter, EST) are scheduled and the
-# time guard lets only the one that is really 4 PM in New York through.
+# One upload a day at 1:00 PM US Eastern (New York) +/-20 min, DST-safe.
+# GitHub cron is UTC, so the pipeline is triggered one hour before the slot in
+# both seasons: 16:00 UTC (= noon EDT, summer) and 17:00 UTC (= noon EST, winter).
+# The clock guard (upload_slot.py) lets only the one that is really noon in New
+# York through; the render runs in that hour and the uploader then waits for
+# 1:00 PM ET (--wait-for-slot) before the Candle Gate and the upload.
 # "Run workflow" (Actions tab, or the badge in the README) runs it any time.
 on:
   schedule:
-    - cron: '0 20 * * *'
-    - cron: '0 21 * * *'
+    - cron: '0 16 * * *'
+    - cron: '0 17 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -44,7 +47,7 @@ on:
         type: boolean
         default: false
       from_timer:
-        description: 'Internal: dispatched by exact-due timer (keeps the 24h spacing gate on)'
+        description: 'Internal: dispatched by exact-due timer (keeps the spacing gate and 1 PM ET slot on)'
         type: boolean
         default: false
       privacy:
@@ -59,13 +62,14 @@ concurrency:
 
 jobs:
   preflight:
-    name: 🕓 4 PM ET guard + 🕯️ 24h spacing pre-flight (Layer 0)
+    name: 🕐 1 PM ET slot guard + 🕯️ 20h spacing pre-flight (Layer 0)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
       remaining_seconds: ${{ steps.gate.outputs.remaining_seconds }}
       due_at: ${{ steps.gate.outputs.due_at }}
+      timer_ok: ${{ steps.slotcheck.outputs.timer_ok }}
     steps:
       - uses: actions/checkout@v4
 
@@ -77,17 +81,17 @@ jobs:
       - name: Install lightweight gate dependencies
         run: python3 -m pip install --quiet requests google-api-python-client google-auth
 
-      - name: Is it 4 PM in New York?
+      - name: Is this the trigger one hour before 1 PM in New York?
         id: clock
         run: |
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          OFF=$(TZ=America/New_York date +%z)
-          [ "$OFF" = "-0400" ] && WANT='0 20 * * *' || WANT='0 21 * * *'
-          echo "New York offset $OFF, this trigger: '${{ github.event.schedule }}', 4 PM trigger: '$WANT'"
+          # EDT (-0400): '0 16 * * *'   EST (-0500): '0 17 * * *'
+          WANT=$(python3 upload_slot.py cron)
+          echo "New York offset $(TZ=America/New_York date +%z), this trigger: '${{ github.event.schedule }}', 1 PM ET slot trigger: '$WANT'"
           if [ "${{ github.event.schedule }}" = "$WANT" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else
-            echo "Not the 4 PM ET trigger today, skipping."; echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+            echo "Not the 1 PM ET slot trigger today, skipping."; echo "ok=false" >> "$GITHUB_OUTPUT"; fi
 
-      - name: 24-hour upload spacing & live Layer 1/2 check (Zero-Sleep)
+      - name: 20-hour upload spacing floor & live Layer 1/2 check (Zero-Sleep)
         id: gate
         env:
           # manual "Run workflow" clicks always proceed; scheduled runs or exact-due timer check all safety layers
@@ -100,12 +104,18 @@ jobs:
           if [ "${{ steps.clock.outputs.ok }}" != "true" ]; then echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           python3 preflight_gate.py
 
-  # When the 24h gate holds, calculate time remaining, sleep until exact due time,
-  # and automatically restart/dispatch the pipeline instead of wasting idle time.
+      - name: Can a re-check still make today's 1 PM ET slot?
+        id: slotcheck
+        if: steps.gate.outputs.proceed == 'false' && steps.gate.outputs.due_at != ''
+        run: python3 upload_slot.py due-ok "${{ steps.gate.outputs.due_at }}"
+
+  # When the gate holds, sleep until the exact due time and re-dispatch the pipeline,
+  # but only if that is still no later than today's 1 PM ET slot window (13:20 ET);
+  # otherwise tomorrow's scheduled run takes it, so uploads never drift off the slot.
   exact_due_timer:
-    name: ⏰ Trigger Pipeline Exactly When 24h Is Up
+    name: ⏰ Re-check When the Gate Clears (same-day 1 PM ET slot only)
     needs: preflight
-    if: needs.preflight.outputs.proceed == 'false' && needs.preflight.outputs.remaining_seconds != '' && fromJSON(needs.preflight.outputs.remaining_seconds) > 0
+    if: needs.preflight.outputs.proceed == 'false' && needs.preflight.outputs.timer_ok == 'true' && needs.preflight.outputs.remaining_seconds != '' && fromJSON(needs.preflight.outputs.remaining_seconds) > 0
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -274,8 +284,10 @@ jobs:
           EXTRA=()
           [ "${{ inputs.force_upload }}" = "true" ] && EXTRA+=(--force)
           RC=0
+          # scheduled and exact-due-timer runs wait for 1:00 PM ET; the gate is checked after the wait
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.from_timer }}" = "true" ]; then EXTRA+=(--wait-for-slot); fi
           python3 youtube_uploader.py --posts clips/posts.json --max 1 --privacy "$PRIVACY" "${EXTRA[@]}" || RC=$?
-          if [ "$RC" -eq 2 ]; then echo "⏸️ Upload deferred by the Candle Gate (protecting the last Short)."
+          if [ "$RC" -eq 2 ]; then echo "⏸️ Upload deferred by the Candle Gate or the 1 PM ET slot guard."
           elif [ "$RC" -ne 0 ]; then exit $RC; fi
 
       - name: Save state (clipped videos, upload history, candle gate)

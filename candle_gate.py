@@ -37,8 +37,11 @@ NEAR_THRESHOLD_PERCENT = 0.85  # 85% of threshold (e.g. >= 1,700 views when thre
 NEAR_THRESHOLD_VIEWS = int(EARLY_VIEWS_THRESHOLD * NEAR_THRESHOLD_PERCENT)
 TIMER_DELAY_SECONDS = 3600     # 1 hour recheck timer
 
-# Layer 0 Constants: 24-Hour Minimum Upload Spacing Guard
-MIN_UPLOAD_SPACING_HOURS = 24.0  # Only trigger next upload after 24 hours of prior upload
+# Layer 0 Constants: Minimum Upload Spacing Guard
+# 20h floor (was 24h): uploads land at a fixed 1:00 PM America/New_York slot +/-20 min,
+# so consecutive uploads are ~23-25h apart (23h/25h across DST changes, minus jitter).
+# A 24h floor would block that slot every other day; 20h still stops a second same-day upload.
+MIN_UPLOAD_SPACING_HOURS = 20.0
 
 
 class CandleGate:
@@ -54,10 +57,10 @@ class CandleGate:
         max_inline_wait_hours: float = 0.5,
     ) -> Dict[str, Any]:
         """
-        Layer 0 - 24-Hour Spacing Gate:
-        Ensures the next upload is only triggered after at least 24 hours have elapsed
-        since the active video was uploaded.
-        If within max_inline_wait_hours (<= 30 min) of the 24h mark, triggers an inline sleep
+        Layer 0 - Upload Spacing Gate:
+        Ensures the next upload is only triggered after at least min_spacing_hours
+        (default MIN_UPLOAD_SPACING_HOURS = 20h) have elapsed since the active video was uploaded.
+        If within max_inline_wait_hours (<= 30 min) of that mark, triggers an inline sleep
         to protect against runner jitter and avoid an unnecessary 12-hour skip.
         """
         can_upload = elapsed_hours >= min_spacing_hours
@@ -68,21 +71,21 @@ class CandleGate:
         if not can_upload and not requires_spacing_sleep:
             decision = "UPLOAD_BLOCKED_24H_SPACING"
             recommendation = (
-                f"⏳ 24-Hour Spacing Guard: Active video was uploaded {elapsed_hours:.1f}h ago "
-                f"(< {min_spacing_hours:.0f}h required). Holding next upload to protect its initial 24h circulation window. "
+                f"⏳ {min_spacing_hours:.0f}-Hour Spacing Guard: Active video was uploaded {elapsed_hours:.1f}h ago "
+                f"(< {min_spacing_hours:.0f}h required). Holding next upload to protect its initial circulation window. "
                 f"Next upload permitted in {remaining_hours:.1f}h."
             )
         elif requires_spacing_sleep:
             decision = "SPACING_WAIT_INLINE"
             recommendation = (
-                f"⏱️ 24-Hour Spacing Guard: Active video was uploaded {elapsed_hours:.1f}h ago. "
+                f"⏱️ {min_spacing_hours:.0f}-Hour Spacing Guard: Active video was uploaded {elapsed_hours:.1f}h ago. "
                 f"Remaining wait ({remaining_hours * 60:.1f} min) is within inline window ({max_inline_wait_hours * 60:.0f} min). "
                 f"Waiting inline for {spacing_sleep_seconds // 60}m before upload to maintain daily cadence."
             )
         else:
             decision = "SPACING_CLEARED"
             recommendation = (
-                f"✅ 24-Hour Spacing Cleared: Active video has been up for {elapsed_hours:.1f}h "
+                f"✅ {min_spacing_hours:.0f}-Hour Spacing Cleared: Active video has been up for {elapsed_hours:.1f}h "
                 f"(>= {min_spacing_hours:.0f}h). Evaluating performance under Layer 1 & Layer 2."
             )
 
@@ -371,7 +374,7 @@ class CandleGate:
             history_candles.append(hourly_velocity)
             history_candles = history_candles[-48:]
 
-            # Layer 0: 24-Hour Minimum Upload Spacing Guard
+            # Layer 0: Minimum Upload Spacing Guard (MIN_UPLOAD_SPACING_HOURS floor)
             spacing_eval = self.evaluate_upload_spacing(elapsed_hours)
 
             # Layer 1: Early Momentum Gate (>= 2,000 views within 12 hours)
@@ -391,7 +394,7 @@ class CandleGate:
             timer_seconds = layer1_eval.get("timer_seconds", 3600)
 
             # Precedence:
-            # 1. Layer 0: Strict 24h spacing guard (only trigger next upload after 24h)
+            # 1. Layer 0: spacing floor (only trigger next upload after MIN_UPLOAD_SPACING_HOURS)
             # 2. Layer 1: Early momentum gate (>=2k in 24h or 1h timer)
             # 3. Layer 2: Viral velocity gate (>=2.5k views/hr)
             requires_spacing_sleep = spacing_eval.get("requires_spacing_sleep", False)
@@ -401,7 +404,7 @@ class CandleGate:
                 final_decision = spacing_eval["decision"]
                 can_upload = False
                 final_recommendation = spacing_eval["recommendation"]
-                active_layer = "Layer 0 (24-Hour Spacing: Inline Wait)" if requires_spacing_sleep else "Layer 0 (24-Hour Minimum Spacing Guard)"
+                active_layer = f"Layer 0 ({MIN_UPLOAD_SPACING_HOURS:.0f}-Hour Spacing: Inline Wait)" if requires_spacing_sleep else f"Layer 0 ({MIN_UPLOAD_SPACING_HOURS:.0f}-Hour Minimum Spacing Guard)"
             elif not layer1_eval["can_upload"]:
                 final_decision = layer1_eval["decision"]
                 can_upload = False

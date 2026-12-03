@@ -4,11 +4,14 @@ YouTube Shorts Auto-Uploader for Chat Clip Finder.
 Uploads 9:16 vertical clips directly to YouTube channel via Data API v3.
 
 Algorithm protection (same Candle Gate as auto-clipper-shorts), checked before every upload:
-  Layer 0  24-hour spacing: never upload within 24 h of the last Short (inline wait if <= 30 min left)
+  Layer 0  spacing floor: never upload within 20 h of the last Short (inline wait if <= 30 min left);
+           20 h, not 24 h, so the fixed 1 PM ET daily slot (+/-20 min, 23-25 h on DST days) is never blocked
   Layer 1  early momentum: last Short hit >= 2,000 views in its first 24 h -> let it run
            (near 1,700-1,999 -> 1-hour timer, then re-check)
   Layer 2  viral velocity: last Short still doing >= 2,500 views/hr -> hold until it cools for 24 h
 Blocked uploads exit with code 2 (a clean "deferred", not a failure). --force skips the gate.
+--wait-for-slot (scheduled / timer runs) first waits for 1:00 PM America/New_York
+(upload_slot.py), then runs the full gate, so the gate is judged at slot time.
 Every real upload is logged to upload_history.json, which the gates read.
 """
 
@@ -73,7 +76,7 @@ def check_candle_gate(force=False, client=None, auto_timer=True, gate=None, slee
         try:
             client = youtube_client()
         except Exception as e:
-            # Always enforce local Layer 0 24h spacing before failing open when YouTube API is unavailable
+            # Always enforce local Layer 0 spacing floor before failing open when YouTube API is unavailable
             try:
                 from preflight_gate import decide
                 local = decide(history_path=HISTORY_FILE, max_inline_wait_hours=0.0)
@@ -88,14 +91,21 @@ def check_candle_gate(force=False, client=None, auto_timer=True, gate=None, slee
         return result.get("can_upload", True), result.get("reason", "Clearance granted.")
     if ev.get("requires_spacing_sleep") and auto_timer:
         secs = ev.get("spacing_sleep_seconds", 0)
-        log(f"⏱️ [SpacingGuard] {secs // 60}m left of the 24h spacing, waiting inline...")
+        log(f"⏱️ [SpacingGuard] {secs // 60}m left of the upload spacing floor, waiting inline...")
         sleep_fn(secs)
-        return True, "✅ 24-Hour Spacing Cleared after inline wait."
+        return True, "✅ Upload spacing floor cleared after inline wait."
     if ev.get("requires_timer") and auto_timer:
         log(f"⏳ {ev.get('recommendation')}")
         run_timer(ev.get("timer_seconds", 3600), sleep_fn=sleep_fn)
         ev = gate.evaluate_live_channel(client).get("candle_evaluation", {})
     return ev.get("can_upload", True), f"[{ev.get('active_layer', 'gate')}] {ev.get('recommendation', 'Clearance granted.')}"
+
+def wait_until_slot(now_fn=None, sleep_fn=time.sleep):
+    """Hold until the 1:00 PM ET daily slot. Never skips the gate: the caller runs
+    check_candle_gate (spacing, Layer 1/2, history) right after this returns True."""
+    from upload_slot import wait_for_slot
+    return wait_for_slot(now_fn=now_fn, sleep_fn=sleep_fn, log=log)["ok"]
+
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube"]
 
@@ -194,6 +204,8 @@ def main():
                         help="--posts mode: how many Shorts to upload this run (default 1, the best clip)")
     parser.add_argument("--force", action="store_true", help="skip the Candle Gate protection layers")
     parser.add_argument("--no-timer", action="store_true", help="don't wait inline for the gate's timers")
+    parser.add_argument("--wait-for-slot", action="store_true",
+                        help="wait for the daily 1:00 PM America/New_York slot before the gate and upload")
 
     args = parser.parse_args()
     if args.posts:
@@ -203,6 +215,8 @@ def main():
         if not posts:
             print("No clips in posts.json, nothing to upload.")
             return
+        if args.wait_for_slot and not wait_until_slot():
+            sys.exit(EXIT_DEFERRED)
         ok, msg = check_candle_gate(args.force, auto_timer=not args.no_timer)
         log(f"🚦 Candle Gate: {msg}")
         if not ok:
@@ -235,6 +249,8 @@ def main():
         sys.exit(1)
 
     tags = [t.strip() for t in args.tags.split(",") if t.strip()]
+    if args.wait_for_slot and not wait_until_slot():
+        sys.exit(EXIT_DEFERRED)
     ok, msg = check_candle_gate(args.force, auto_timer=not args.no_timer)
     log(f"🚦 Candle Gate: {msg}")
     if not ok:

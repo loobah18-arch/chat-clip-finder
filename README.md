@@ -66,7 +66,7 @@ edge-tts narration ──► align_script_words (Whisper) ──► captions
 ## CI/CD — GitHub Actions
 
 **Workflow**: `.github/workflows/auto_clip.yml`  
-**Schedule**: daily at **4 PM ET** (21:00 UTC)  
+**Schedule**: one upload a day at **1:00 PM ET** (±20 min). The pipeline starts at noon ET (16:00 UTC in EDT, 17:00 UTC in EST) and the uploader waits for the slot; upload spacing floor is 20 h.  
 **Manual trigger**: Repository → Actions → Auto-Clip → Run workflow
 
 ### Required Secrets

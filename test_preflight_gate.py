@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unit tests for the 24-hour spacing pre-flight gate (preflight_gate.py).
+Unit tests for the upload spacing pre-flight gate (20h floor) (preflight_gate.py).
 Pure `decide()` function tests — no sleeping, no network, no GITHUB outputs.
 """
 
@@ -55,7 +55,7 @@ class TestPreflightDecide(unittest.TestCase):
         self.assertTrue(decide(self.path, NOW)["proceed"])
 
     def test_recent_upload_blocked(self):
-        # 5h elapsed < 24h and beyond the 30-min inline window -> skip pipeline
+        # 5h elapsed < 20h floor and beyond the 30-min inline window -> skip pipeline
         self.write([entry(ts=(NOW - timedelta(hours=5)).isoformat())])
         res = decide(self.path, NOW)
         self.assertFalse(res["proceed"])
@@ -63,11 +63,17 @@ class TestPreflightDecide(unittest.TestCase):
         self.assertAlmostEqual(res["elapsed_hours"], 5.0, places=1)
 
     def test_skip_reports_exact_due_time(self):
-        self.write([entry(ts=(NOW - timedelta(hours=21)).isoformat())])
+        self.write([entry(ts=(NOW - timedelta(hours=17)).isoformat())])
         res = decide(self.path, NOW)
         self.assertFalse(res["proceed"])
         self.assertEqual(res["remaining_seconds"], 3 * 3600)
         self.assertEqual(res["due_at"], (NOW + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    def test_23h_daily_slot_spacing_proceeds(self):
+        # Pipeline starts 1h before the 1 PM ET slot: ~23h (22h on spring-forward day) since last upload
+        for hours in (22, 23, 24):
+            self.write([entry(ts=(NOW - timedelta(hours=hours)).isoformat())])
+            self.assertTrue(decide(self.path, NOW)["proceed"], hours)
 
     def test_24h_elapsed_proceeds(self):
         self.write([entry(ts=(NOW - timedelta(hours=25)).isoformat())])
@@ -77,7 +83,7 @@ class TestPreflightDecide(unittest.TestCase):
 
     def test_inline_sleep_window(self):
         # 10 minutes remaining -> inline sleep (capped), then proceed
-        self.write([entry(ts=(NOW - timedelta(hours=23, minutes=50)).isoformat())])
+        self.write([entry(ts=(NOW - timedelta(hours=19, minutes=50)).isoformat())])
         res = decide(self.path, NOW)
         self.assertTrue(res["proceed"])
         self.assertGreater(res["sleep_seconds"], 0)
@@ -140,7 +146,7 @@ class TestPreflightDecide(unittest.TestCase):
 
     def test_zero_sleep_mode_defers_remaining_minutes_to_timer(self):
         # Match gameplay-walkthrough-shorts Zero-Sleep preflight: 10 mins remaining -> skip cleanly
-        self.write([entry(ts=(NOW - timedelta(hours=23, minutes=50)).isoformat())])
+        self.write([entry(ts=(NOW - timedelta(hours=19, minutes=50)).isoformat())])
         res = decide(self.path, NOW, max_inline_wait_hours=0.0)
         self.assertFalse(res["proceed"])
         self.assertEqual(res["sleep_seconds"], 0)

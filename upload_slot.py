@@ -2,27 +2,41 @@
 """
 Fixed daily upload slot: 1:00 PM America/New_York (EST or EDT), +/- 20 min.
 
-GitHub cron is UTC only, so auto_clip.yml schedules two triggers one hour
-before the slot in each season and lets only the right one through:
-  EDT (UTC-4): 1:00 PM ET = 17:00 UTC -> pipeline trigger '0 16 * * *'
-  EST (UTC-5): 1:00 PM ET = 18:00 UTC -> pipeline trigger '0 17 * * *'
-The pipeline (download + render) runs during that hour, and the uploader
-then waits for the slot before checking the Candle Gate and uploading, so
-spacing, live Layer 1/2, history and dedupe are all evaluated at slot time.
+GitHub cron is UTC only and GitHub drops or delays scheduled runs (top-of-hour
+crons are the worst hit), so auto_clip.yml schedules several off-the-hour
+triggers ('23 15', '47 15', '23 16', '47 16' UTC) and the clock guard
+(`clock_decision`) accepts any run that starts inside today's pre-slot window
+(New York calendar day):
+  window = [slot - 3h, slot + 20 min (+5 min start-up grace)]
+  EST (UTC-5): slot 18:00 UTC -> window 15:00-18:25 UTC
+  EDT (UTC-4): slot 17:00 UTC -> window 14:00-17:25 UTC
+A run more than 3h early is handed off to the workflow's exact_due_timer,
+which sleeps and re-dispatches (slot_run=true) 1h before the slot; a run past
+the window is skipped (tomorrow's run takes it); a run on an ET day that
+already has an upload is skipped (no double upload when cron and dispatch
+both land). The pipeline (download + render) runs inside the window and the
+uploader waits for the slot (--wait-for-slot, at most 3h) before the Candle
+Gate and the upload, so spacing, Layer 1/2, history and dedupe are all
+evaluated at slot time.
 
 Pure helpers take an explicit `now` (timezone aware) so they are testable.
 
 CLI (used by the workflow):
-  python3 upload_slot.py cron           -> prints the trigger cron for today
+  python3 upload_slot.py clock [--history F ...]
+                                        -> ok / handoff / handoff_seconds outputs
+                                           (pre-slot window + same-day dedupe)
+  python3 upload_slot.py cron           -> legacy: the cron 1h before today's slot
   python3 upload_slot.py due-ok ISO     -> timer_ok=true|false (can a re-check
                                            due at ISO still make today's slot?)
   python3 upload_slot.py status         -> prints where now sits vs the slot
 """
 
+import json
 import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 SLOT_TZ = ZoneInfo("America/New_York")
@@ -31,6 +45,10 @@ SLOT_MINUTE = 0
 SLOT_TOLERANCE = timedelta(minutes=20)
 PIPELINE_LEAD = timedelta(hours=1)  # trigger fires this long before the slot
 MAX_SLOT_WAIT_SECONDS = 3 * 3600   # never park a job longer than this
+PRE_SLOT_WINDOW = timedelta(seconds=MAX_SLOT_WAIT_SECONDS)  # earliest accepted run start
+LATE_START_GRACE = timedelta(minutes=5)  # runner queue/start-up jitter for a timer due at slot+20
+HANDOFF_LEAD = PIPELINE_LEAD       # an early run is re-dispatched this long before the slot
+TIMER_MAX_SLEEP_SECONDS = 20400    # exact_due_timer sleep cap (job timeout is 6h); longer waits chain
 
 
 def _aware(now):
@@ -106,6 +124,71 @@ def wait_for_slot(now_fn=None, sleep_fn=time.sleep, log=print, max_wait=MAX_SLOT
     return {**st, "ok": True}
 
 
+def _parse_ts(raw):
+    ts = str(raw).strip()
+    if ts.endswith("Z"):
+        ts = ts[:-1] + "+00:00"
+    dt = datetime.fromisoformat(ts)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def uploads_on_slot_day(history_paths, now=None) -> list:
+    """Video ids of real uploads (status uploaded/published, not dry-run) whose
+    timestamp falls on today's New York calendar day, across every history file
+    given (the run's checkout plus the branch tip). Unreadable files are ignored."""
+    day = _aware(now).astimezone(SLOT_TZ).date()
+    found = []
+    for path in history_paths or ():
+        try:
+            records = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for rec in records if isinstance(records, list) else []:
+            if not isinstance(rec, dict):
+                continue
+            vid = str(rec.get("video_id") or rec.get("youtube_id") or "")
+            if not vid or vid.startswith("dry_run"):
+                continue
+            if rec.get("status") not in {"uploaded", "published"} and not rec.get("published", False):
+                continue
+            try:
+                when = _parse_ts(rec.get("timestamp", ""))
+            except Exception:
+                continue
+            if when.astimezone(SLOT_TZ).date() == day and vid not in found:
+                found.append(vid)
+    return found
+
+
+def clock_decision(now=None, history_paths=()) -> dict:
+    """Clock guard for slot-bound runs (schedule, slot_run dispatch, from_timer).
+    run     -> start inside [slot - 3h, slot + 20m + grace]: proceed to the gate
+    handoff -> more than 3h early: exact_due_timer sleeps handoff_seconds
+               (capped per hop, chains) and re-dispatches 1h before the slot
+    skip    -> already uploaded this ET day, or past the window"""
+    now = _aware(now)
+    slot = slot_for(now)
+    base = {"slot_at": slot.strftime("%Y-%m-%dT%H:%M:%SZ"), "handoff_seconds": 0, "handoff_at": ""}
+    done = uploads_on_slot_day(history_paths, now)
+    if done:
+        return {**base, "state": "skip", "ok": False, "handoff": False,
+                "reason": f"already uploaded on this ET day ({', '.join(done)}); no second upload"}
+    if now < slot - PRE_SLOT_WINDOW:
+        target = slot - HANDOFF_LEAD
+        secs = int((target - now).total_seconds())
+        return {**base, "state": "handoff", "ok": False, "handoff": True, "handoff_seconds": secs,
+                "handoff_at": target.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "reason": f"{int((slot - now).total_seconds() // 60)}m before the 1 PM ET slot, beyond the "
+                          f"{int(PRE_SLOT_WINDOW.total_seconds() // 3600)}h pre-slot window; handing off to the "
+                          f"timer to re-dispatch at {target.strftime('%H:%M')} UTC"}
+    if now <= slot + SLOT_TOLERANCE + LATE_START_GRACE:
+        return {**base, "state": "run", "ok": True, "handoff": False,
+                "reason": "inside today's 1 PM ET pre-slot window"}
+    return {**base, "state": "skip", "ok": False, "handoff": False,
+            "reason": f"{int((now - slot).total_seconds() // 60)}m past today's 1 PM ET slot; "
+                      f"tomorrow's run takes it"}
+
+
 def _write_output(key, value):
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
@@ -115,7 +198,16 @@ def _write_output(key, value):
 
 def main(argv) -> int:
     cmd = argv[1] if len(argv) > 1 else "status"
-    if cmd == "cron":
+    if cmd == "clock":
+        rest = argv[2:]
+        hist = [rest[i + 1] for i, a in enumerate(rest) if a == "--history" and i + 1 < len(rest)]
+        d = clock_decision(history_paths=hist)
+        print(f"🕐 New York {datetime.now(SLOT_TZ):%Y-%m-%d %H:%M %Z}; slot {d['slot_at']}: {d['state']} ({d['reason']})")
+        _write_output("ok", "true" if d["ok"] else "false")
+        _write_output("handoff", "true" if d["handoff"] else "false")
+        _write_output("handoff_seconds", d["handoff_seconds"])
+        _write_output("handoff_at", d["handoff_at"])
+    elif cmd == "cron":
         print(trigger_cron())
     elif cmd == "due-ok":
         ok = False

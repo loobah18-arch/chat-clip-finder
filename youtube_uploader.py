@@ -107,6 +107,26 @@ def wait_until_slot(now_fn=None, sleep_fn=time.sleep):
     return wait_for_slot(now_fn=now_fn, sleep_fn=sleep_fn, log=log)["ok"]
 
 
+def slot_day_taken(also_history=(), now=None):
+    """Video ids already uploaded on today's New York day, from this checkout's
+    history plus any fresher copies (--also-history, e.g. the branch tip). A slot
+    run that finds one defers, so a cron run and a slot_run/timer dispatch on the
+    same ET day never upload twice."""
+    from upload_slot import uploads_on_slot_day
+    return uploads_on_slot_day([HISTORY_FILE, *(also_history or ())], now)
+
+
+def slot_ready(also_history=()):
+    """--wait-for-slot: wait for 1 PM ET, then refuse if today's slot is taken."""
+    if not wait_until_slot():
+        return False
+    taken = slot_day_taken(also_history)
+    if taken:
+        log(f"🛑 Already uploaded on this ET day ({', '.join(taken)}); skipping so the slot is used once.")
+        return False
+    return True
+
+
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube"]
 
 
@@ -206,6 +226,9 @@ def main():
     parser.add_argument("--no-timer", action="store_true", help="don't wait inline for the gate's timers")
     parser.add_argument("--wait-for-slot", action="store_true",
                         help="wait for the daily 1:00 PM America/New_York slot before the gate and upload")
+    parser.add_argument("--also-history", action="append", default=[],
+                        help="--wait-for-slot: extra upload_history.json copies (e.g. the branch tip) checked "
+                             "for an upload already made this ET day")
 
     args = parser.parse_args()
     if args.posts:
@@ -215,7 +238,7 @@ def main():
         if not posts:
             print("No clips in posts.json, nothing to upload.")
             return
-        if args.wait_for_slot and not wait_until_slot():
+        if args.wait_for_slot and not slot_ready(args.also_history):
             sys.exit(EXIT_DEFERRED)
         ok, msg = check_candle_gate(args.force, auto_timer=not args.no_timer)
         log(f"🚦 Candle Gate: {msg}")
@@ -249,7 +272,7 @@ def main():
         sys.exit(1)
 
     tags = [t.strip() for t in args.tags.split(",") if t.strip()]
-    if args.wait_for_slot and not wait_until_slot():
+    if args.wait_for_slot and not slot_ready(args.also_history):
         sys.exit(EXIT_DEFERRED)
     ok, msg = check_candle_gate(args.force, auto_timer=not args.no_timer)
     log(f"🚦 Candle Gate: {msg}")

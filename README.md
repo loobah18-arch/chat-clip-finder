@@ -66,7 +66,7 @@ edge-tts narration ──► align_script_words (Whisper) ──► captions
 ## CI/CD — GitHub Actions
 
 **Workflow**: `.github/workflows/auto_clip.yml`  
-**Schedule**: one upload a day at **1:00 PM ET** (±20 min). The pipeline starts at noon ET (16:00 UTC in EDT, 17:00 UTC in EST) and the uploader waits for the slot; upload spacing floor is 20 h.  
+**Schedule**: one upload a day at **1:00 PM ET** (±20 min). Four off-the-hour triggers (15:23, 15:47, 16:23, 16:47 UTC) start the pipeline; any run that starts between 10:00 AM and 1:20 PM ET is accepted, the uploader waits for the slot, and only one upload is made per ET day. A run more than 3 h early re-dispatches itself at noon ET. To run it by hand exactly like a scheduled run, use **Run workflow** with `slot_run` ticked (a dispatch between 10:00 AM and about 12:10 PM ET lands on 1:00 PM). Upload spacing floor is 20 h.  
 **Manual trigger**: Repository → Actions → Auto-Clip → Run workflow
 
 ### Required Secrets

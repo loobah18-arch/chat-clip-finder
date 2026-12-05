@@ -127,7 +127,7 @@ def produce_viceprint_short(
     seen_ids = {k for k, v in state.items() if isinstance(v, dict) and v.get("ok", False)} | _uploaded_source_ids(records)
     print("🔎 Searching for fresh GTA 6 secrets, tips & gameplay footage for Viceprint mode...", flush=True)
     candidates = viceprint.discover_viceprint_candidates(
-        count=12, seen_ids=seen_ids, cookies=cookies, proxy=proxy
+        count=16, seen_ids=seen_ids, cookies=cookies, proxy=proxy
     )
     if not candidates:
         print("   ! No fresh Viceprint candidates found after filtering.", flush=True)
@@ -204,8 +204,8 @@ def produce_viceprint_short(
                         continue
                     burst_clips.append(dl_path)
 
-                if not burst_clips or (len(windows) > 1 and len(burst_clips) < 2):
-                    raise RuntimeError(f"Insufficient valid GTA 6 gameplay bursts ({len(burst_clips)} valid)")
+                if not burst_clips:
+                    raise RuntimeError("No valid GTA 6 gameplay bursts passed validation")
                 words = []
                 for bp in burst_clips:
                     try:

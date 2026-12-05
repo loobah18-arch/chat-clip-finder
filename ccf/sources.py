@@ -93,14 +93,14 @@ def _run(cmd, what, timeout=300):
         raise RuntimeError(f"{what} failed (exit {res.returncode}): {err_msg}")
 
 
-def fetch_chat(url, out_dir, cookies=None, proxy=None, tdl="TwitchDownloaderCLI"):
+def fetch_chat(url, out_dir, cookies=None, proxy=None, tdl="TwitchDownloaderCLI", timeout=300):
     """Download the chat replay. Returns the chat file path, or None if the video has no chat."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     k = kind_of(url)
     if k == "twitch":
         out = out_dir / "chat.json"
-        _run([tdl, "chatdownload", "--id", url, "-o", str(out)], "Twitch chat download")
+        _run([tdl, "chatdownload", "--id", url, "-o", str(out)], "Twitch chat download", timeout=timeout)
         return out
     if k in ("youtube", "ytdlp"):
         tmpl = str(out_dir / "chat")

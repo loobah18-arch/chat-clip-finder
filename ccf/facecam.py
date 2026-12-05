@@ -35,7 +35,7 @@ def _frames(video, n=16):
     return frames
 
 
-def detect(video, panel_aspect=1080 / 700):
+def detect(video, panel_aspect=1080 / 700, tight=False):
     """Auto-detect the cam box. None if OpenCV is missing or no stable cam face is found."""
     try:
         import cv2
@@ -79,8 +79,12 @@ def detect(video, panel_aspect=1080 / 700):
     if not best or hits_best < 0.65 * len(frames):
         return None
     cx, cy, fh = best
-    bh = min(src_h, 2.6 * fh)
-    bw = min(src_w, bh * panel_aspect)
+    if tight:
+        bh = min(src_h, 1.9 * fh)
+        bw = min(src_w, 2.0 * fh)
+    else:
+        bh = min(src_h, 2.6 * fh)
+        bw = min(src_w, bh * panel_aspect)
     x = max(0, min(src_w - bw, cx - bw / 2))
     y = max(0, min(src_h - bh, cy - bh * 0.45))
     return int(x) // 2 * 2, int(y) // 2 * 2, int(bw) // 2 * 2, int(bh) // 2 * 2

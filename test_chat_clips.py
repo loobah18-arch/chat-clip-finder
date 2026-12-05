@@ -574,6 +574,31 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertEqual(len(cands), 12)
         self.assertTrue(any(c.get("platform") == "twitch" for c in cands))
 
+        # Tight cam detection bounds corner facecams accurately without Mode-A width inflation
+        single_grounded = viceprint.build_grounded_narration("GTA VI Stream", n_bursts=1, is_muted=True)
+        self.assertNotIn("2 standout", single_grounded["script"])
+
+        # Relaxed GTA 6 Twitch backups remain queued behind strict gameplay VODs and reserve up to 6 slots
+        tw_multi = [
+            {"id": f"tw:{i}", "url": f"https://www.twitch.tv/videos/{i}",
+             "title": "GTA 6 Full Playthrough" if i < 2 else f"GTA 6 Free Roam #{i}",
+             "channel": f"S{i}", "views": 3000 - i * 100, "duration": 7200, "live_status": "was_live", "platform": "twitch"}
+            for i in range(7)
+        ]
+        with patch("ccf.discover._ytdlp_flat", return_value=yt_entries), \
+             patch("ccf.discover.twitch_top", return_value=tw_multi):
+            cands16 = viceprint.discover_viceprint_candidates(count=16)
+        self.assertEqual(len(cands16), 16)
+        self.assertEqual(sum(1 for c in cands16 if c.get("platform") == "twitch"), 6)
+
+    def test_fetch_chat_forwards_custom_timeout(self):
+        from unittest.mock import patch
+        from ccf import sources
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             patch("ccf.sources._run") as mock_run:
+            sources.fetch_chat("https://www.twitch.tv/videos/1234567", tmpdir, timeout=45)
+        self.assertEqual(mock_run.call_args.kwargs.get("timeout"), 45)
+
 
 if __name__ == "__main__":
     unittest.main()

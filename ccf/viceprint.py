@@ -115,10 +115,15 @@ def build_grounded_narration(
     else:
         intro = f"Watch these top moments during {speak_title}."
 
+    burst_line = (
+        " We highlighted a standout sequence straight from the stream without any filler."
+        if int(n_bursts) <= 1
+        else f" We pulled {int(n_bursts)} standout scenes straight from the stream without any filler."
+    )
     mid = (
         f" At the center of this run: {snippet}."
         if snippet
-        else f" We pulled {max(2, int(n_bursts))} standout scenes straight from the stream without any filler."
+        else burst_line
     )
     script = (
         f"{intro}{mid} "
@@ -370,12 +375,14 @@ def discover_viceprint_candidates(
     except Exception as e:
         print(f"   (Twitch Viceprint discovery skipped: {e})", flush=True)
 
-    # First keep strict gameplay Twitch VODs; fallback to relaxed GTA6 non-react VODs only if needed
+    # Prioritize strict gameplay Twitch VODs, then append relaxed GTA 6 non-react VODs as backups
     strict_tw = [c for c in tw_cands if is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=True)]
-    chosen_tw = strict_tw if strict_tw else [
-        c for c in tw_cands if is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=False)
+    strict_ids = {c["id"] for c in strict_tw}
+    relaxed_tw = [
+        c for c in tw_cands
+        if c["id"] not in strict_ids and is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=False)
     ]
-    for c in chosen_tw:
+    for c in strict_tw + relaxed_tw:
         if c and c["id"] not in by_id:
             by_id[c["id"]] = c
 
@@ -404,12 +411,13 @@ def discover_viceprint_candidates(
         ranked.append(c)
 
     ranked.sort(key=lambda x: -x["score"])
-    # Preserve up to 4 Twitch VOD backups inside the returned slice so YouTube
+    # Preserve up to 6 Twitch VOD backups inside the returned slice so YouTube
     # datacenter bot-blocks cannot starve Twitch discovery completely.
     tw_ranked = [c for c in ranked if c.get("platform") == "twitch"]
     other_ranked = [c for c in ranked if c.get("platform") != "twitch"]
-    if tw_ranked and len(other_ranked) > max(1, count - 4):
-        reserve_tw = min(4, len(tw_ranked), count)
+    max_tw = 6 if count >= 12 else min(4, count)
+    if tw_ranked and len(other_ranked) > max(1, count - max_tw):
+        reserve_tw = min(max_tw, len(tw_ranked), count)
         keep_other = max(0, count - reserve_tw)
         return other_ranked[:keep_other] + tw_ranked[:reserve_tw]
     return ranked[:count]
@@ -643,7 +651,7 @@ def pick_twitch_peak_segments(
     """Picks Twitch VOD windows anchored on real chat-activity spikes, falling back to even spread."""
     try:
         from . import chat as chatmod, sources
-        chat_file = sources.fetch_chat(video_url, work_dir, tdl=tdl)
+        chat_file = sources.fetch_chat(video_url, work_dir, tdl=tdl, timeout=45)
         if chat_file and Path(chat_file).is_file():
             msgs, chat_dur = chatmod.load_chat(chat_file)
             dur = float(duration or chat_dur or 0)
@@ -762,7 +770,7 @@ def validate_gameplay_segment(
         return False, f"ultrawide cinema letterbox detected ({aw}x{ah} in {src_w}x{src_h})", None
 
     # Reject streamer webcams inside the centered 1:1 crop window unless allowed
-    cam = facecam.detect(video_path)
+    cam = facecam.detect(video_path, tight=True)
     if cam:
         cx, cy, cw, ch = cam
         cam_mid_x = (cx + cw / 2.0) / max(1, src_w)
@@ -848,9 +856,11 @@ def build_viceprint_jumpcuts(
         per_src_idx[src_idx] += 1
 
         if len(infos) == 1:
-            # Spread cuts widely across single video
-            usable = max(0.5, s_dur - cut_sec - 4.0)
-            start = round(min(s_dur - 1.0, 2.0 + (c_i * max(cut_sec, usable / max(1, n_cuts))) % max(0.5, usable)), 2)
+            # Spread cuts across single clip without trimming away short bursts prematurely
+            edge = 0.5 if s_dur <= 24.0 else 2.0
+            tail = 0.5 if s_dur <= 24.0 else 4.0
+            usable = max(0.5, s_dur - cut_sec - edge - tail)
+            start = round(min(s_dur - 1.0, edge + (c_i * max(cut_sec, usable / max(1, n_cuts))) % usable), 2)
         elif local_turn == 0 and info.get("peak_start") is not None:
             start = round(float(info["peak_start"]), 2)
         else:

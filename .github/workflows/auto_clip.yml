@@ -224,7 +224,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fontconfig fonts-montserrat fonts-noto-color-emoji tesseract-ocr
           sudo fc-cache -f 2>/dev/null || true
-          pip install -U --pre yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
+          pip install -U yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
           pip install -r requirements.txt
 
       - name: Cache Whisper model

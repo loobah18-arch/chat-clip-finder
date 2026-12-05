@@ -578,7 +578,7 @@ class TestChatClipFinder(unittest.TestCase):
         single_grounded = viceprint.build_grounded_narration("GTA VI Stream", n_bursts=1, is_muted=True)
         self.assertNotIn("2 standout", single_grounded["script"])
 
-        # Relaxed GTA 6 Twitch backups remain queued behind strict gameplay VODs and reserve up to 6 slots
+        # Relaxed GTA 6 Twitch backups remain queued behind strict gameplay VODs and reserve up to 10 slots
         tw_multi = [
             {"id": f"tw:{i}", "url": f"https://www.twitch.tv/videos/{i}",
              "title": "GTA 6 Full Playthrough" if i < 2 else f"GTA 6 Free Roam #{i}",
@@ -589,7 +589,7 @@ class TestChatClipFinder(unittest.TestCase):
              patch("ccf.discover.twitch_top", return_value=tw_multi):
             cands16 = viceprint.discover_viceprint_candidates(count=16)
         self.assertEqual(len(cands16), 16)
-        self.assertEqual(sum(1 for c in cands16 if c.get("platform") == "twitch"), 6)
+        self.assertEqual(sum(1 for c in cands16 if c.get("platform") == "twitch"), 7)
 
     def test_fetch_chat_forwards_custom_timeout(self):
         from unittest.mock import patch
@@ -598,6 +598,54 @@ class TestChatClipFinder(unittest.TestCase):
              patch("ccf.sources._run") as mock_run:
             sources.fetch_chat("https://www.twitch.tv/videos/1234567", tmpdir, timeout=45)
         self.assertEqual(mock_run.call_args.kwargs.get("timeout"), 45)
+
+    def test_viceprint_strips_vod_dates_avoids_duplicate_title_and_aborts_webcam_vod(self):
+        from unittest.mock import patch
+        import auto_clips
+        from ccf import discover, viceprint
+
+        self.assertEqual(
+            viceprint._clean_speakable_title("Grand Theft Auto VI - 4th December 2026"),
+            "GTA 6 Gameplay Highlights",
+        )
+        titled = viceprint._clean_viceprint_title("Grand Theft Auto VI - Vice City Heist")
+        self.assertNotIn("GTA 6 Showcase:", titled)
+
+        # Reserve up to 10 Twitch candidates when count=20
+        yt_entries = [{"id": f"ytvid{i:06d}", "title": f"GTA 6 Secret Details #{i}", "view_count": 900000 - i * 1000, "duration": 600} for i in range(15)]
+        tw_entries = [
+            {"id": f"tw:{i}", "url": f"https://www.twitch.tv/videos/{i}",
+             "title": f"GTA 6 Free Roam No Cam #{i}", "channel": f"S{i}", "views": 3000 - i * 100,
+             "duration": 7200, "live_status": "was_live", "platform": "twitch"}
+            for i in range(12)
+        ]
+        with patch("ccf.discover._ytdlp_flat", return_value=yt_entries), \
+             patch("ccf.discover.twitch_top", return_value=tw_entries):
+            cands20 = viceprint.discover_viceprint_candidates(count=20)
+        self.assertEqual(len(cands20), 20)
+        self.assertEqual(sum(1 for c in cands20 if c.get("platform") == "twitch"), 10)
+
+        # Streamer with 1 accidental dark pass followed by 2 webcam bursts MUST abort cleanly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            cand = [{"id": "tw:999", "url": "https://www.twitch.tv/videos/999", "title": "GTA 6 Stream", "channel": "CamStreamer", "duration": 7200, "platform": "twitch"}]
+            def fake_dl(url, s, e, out_p, **kw):
+                Path(out_p).write_bytes(b"fake")
+                return Path(out_p)
+            verdicts = [
+                (True, "ok", (0, 0, 1920, 1080)),
+                (False, "streamer webcam overlaps 1:1 crop at x=1414..1838", None),
+                (False, "streamer webcam overlaps 1:1 crop at x=1420..1850", None),
+            ]
+            with patch("auto_clips._load_upload_history", return_value=[]), \
+                 patch("ccf.viceprint.discover_viceprint_candidates", return_value=cand), \
+                 patch("ccf.viceprint.pick_twitch_peak_segments", return_value=[(100, 116), (200, 216), (300, 316), (400, 416)]), \
+                 patch("ccf.sources.download_section", side_effect=fake_dl), \
+                 patch("ccf.viceprint.validate_gameplay_segment", side_effect=verdicts), \
+                 patch("ccf.gamecheck.verify_clip", return_value=(True, "ok")), \
+                 patch("auto_clips.save_state"):
+                posts = auto_clips.produce_viceprint_short(td, state={})
+            self.assertEqual(posts, [])
 
 
 if __name__ == "__main__":

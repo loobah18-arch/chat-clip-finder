@@ -35,7 +35,7 @@ def _frames(video, n=16):
     return frames
 
 
-def detect(video, panel_aspect=1080 / 700, tight=False):
+def detect(video, panel_aspect=1080 / 700, tight=False, min_hit_ratio=0.65):
     """Auto-detect the cam box. None if OpenCV is missing or no stable cam face is found."""
     try:
         import cv2
@@ -75,8 +75,8 @@ def detect(video, panel_aspect=1080 / 700, tight=False):
                            for a, b, c, d in g) for g in faces)
             if hits > hits_best:
                 best, hits_best = (cx, cy, h), hits
-    # Real webcam face overlay is present in >= 65% of sampled frames
-    if not best or hits_best < 0.65 * len(frames):
+    # Require face detections across at least `min_hit_ratio` of sampled frames
+    if not best or hits_best < min_hit_ratio * len(frames):
         return None
     cx, cy, fh = best
     if tight:

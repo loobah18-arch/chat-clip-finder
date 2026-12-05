@@ -127,7 +127,7 @@ def produce_viceprint_short(
     seen_ids = {k for k, v in state.items() if isinstance(v, dict) and v.get("ok", False)} | _uploaded_source_ids(records)
     print("🔎 Searching for fresh GTA 6 secrets, tips & gameplay footage for Viceprint mode...", flush=True)
     candidates = viceprint.discover_viceprint_candidates(
-        count=16, seen_ids=seen_ids, cookies=cookies, proxy=proxy
+        count=20, seen_ids=seen_ids, cookies=cookies, proxy=proxy
     )
     if not candidates:
         print("   ! No fresh Viceprint candidates found after filtering.", flush=True)
@@ -186,6 +186,7 @@ def produce_viceprint_short(
                 else:
                     windows = viceprint.pick_best_segments(cand.get("duration", 0), n_segments=4, seg_len=16.0)
                     print(f"   Sampling {len(windows)} spread gameplay windows (skipping intros & react trailers)...", flush=True)
+                cam_rejects = 0
                 for b_i, (start_s, end_s) in enumerate(windows):
                     if len(burst_clips) >= 4:
                         break
@@ -196,6 +197,13 @@ def produce_viceprint_short(
                     if not ok_seg:
                         print(f"   ⚠️ Rejecting burst {b_i + 1}: {reason}", flush=True)
                         dl_path.unlink(missing_ok=True)
+                        if "webcam" in reason.lower() or "facecam" in reason.lower():
+                            cam_rejects += 1
+                            if cam_rejects >= 2:
+                                for prev_clip in burst_clips:
+                                    prev_clip.unlink(missing_ok=True)
+                                burst_clips.clear()
+                                raise RuntimeError("Persistent streamer webcam detected across multiple bursts; skipping VOD for clean Viceprint gameplay")
                         continue
                     ok_game, game_reason = gamecheck.verify_clip(dl_path)
                     if not ok_game:

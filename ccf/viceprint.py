@@ -67,6 +67,14 @@ def _clean_speakable_title(raw_title: str, channel_name: str = "") -> str:
     t = re.sub(r"!\w+", "", t)
     t = re.sub(r"\[[^\]]*\]|\([^)]*(?:unmuted|vod|drops|progress)[^)]*\)", "", t, flags=re.I)
     t = re.sub(r"\s*\|.*$", "", t)
+    t = re.sub(
+        r"\b(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*20\d{2})?\b"
+        r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+20\d{2}\b"
+        r"|\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b",
+        "",
+        t,
+        flags=re.I,
+    )
     t = re.sub(r"\b(?:unmuted\s+vod|live\s+vod|full\s+vod)\b", "", t, flags=re.I)
     t = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", t)
     t = re.sub(r"\s*[-–—:|]+\s*$", "", t)
@@ -371,7 +379,7 @@ def discover_viceprint_candidates(
     tw_cands: List[Dict[str, Any]] = []
     try:
         _, tw_logins = discover.load_followed("streamers.txt")
-        tw_cands = discover.twitch_top("Grand Theft Auto VI", n=25, logins=tw_logins)
+        tw_cands = discover.twitch_top("Grand Theft Auto VI", n=40, logins=tw_logins)
     except Exception as e:
         print(f"   (Twitch Viceprint discovery skipped: {e})", flush=True)
 
@@ -406,16 +414,17 @@ def discover_viceprint_candidates(
 
         secret_bonus = 2.0 if re.search(r"\b(secret|hidden|trick|easter\s*egg|detail|tip|mystery)\b", c["title"], re.I) else 1.0
         playthrough_bonus = 1.6 if TWITCH_GAMEPLAY_RE.search(c["title"]) else 1.0
+        no_cam_bonus = 1.4 if re.search(r"\b(no\s*cam|no\s*facecam|no\s*commentary|walkthrough|longplay)\b", c["title"], re.I) else 1.0
         platform_weight = 0.35 if is_twitch else 1.0
-        c["score"] = max(c.get("views", 1000), 1000) * secret_bonus * playthrough_bonus * platform_weight
+        c["score"] = max(c.get("views", 1000), 1000) * secret_bonus * playthrough_bonus * no_cam_bonus * platform_weight
         ranked.append(c)
 
     ranked.sort(key=lambda x: -x["score"])
-    # Preserve up to 6 Twitch VOD backups inside the returned slice so YouTube
-    # datacenter bot-blocks cannot starve Twitch discovery completely.
+    # Preserve Twitch VOD backups inside the returned slice so YouTube
+    # datacenter bot-blocks cannot starve discovery or stall on webcam streamers.
     tw_ranked = [c for c in ranked if c.get("platform") == "twitch"]
     other_ranked = [c for c in ranked if c.get("platform") != "twitch"]
-    max_tw = 6 if count >= 12 else min(4, count)
+    max_tw = 10 if count >= 16 else (6 if count >= 12 else min(4, count))
     if tw_ranked and len(other_ranked) > max(1, count - max_tw):
         reserve_tw = min(max_tw, len(tw_ranked), count)
         keep_other = max(0, count - reserve_tw)
@@ -770,7 +779,7 @@ def validate_gameplay_segment(
         return False, f"ultrawide cinema letterbox detected ({aw}x{ah} in {src_w}x{src_h})", None
 
     # Reject streamer webcams inside the centered 1:1 crop window unless allowed
-    cam = facecam.detect(video_path, tight=True)
+    cam = facecam.detect(video_path, tight=True, min_hit_ratio=0.35)
     if cam:
         cx, cy, cw, ch = cam
         cam_mid_x = (cx + cw / 2.0) / max(1, src_w)
@@ -788,7 +797,47 @@ def validate_gameplay_segment(
     if black:
         return False, f"opens on a black frame (peak luma {peak:.0f})", None
 
+    dark, dark_reason = _clip_dark_or_blank(video_path, (ax, ay, aw, ah))
+    if dark:
+        return False, dark_reason, None
+
     return True, "ok", (ax, ay, aw, ah)
+
+
+def _clip_dark_or_blank(video_path: Path, active_box: Tuple[int, int, int, int]) -> Tuple[bool, str]:
+    """Samples frames across the full clip to reject mid-clip blackouts and dark death screens."""
+    try:
+        import cv2
+    except ImportError:
+        return False, ""
+    cap = cv2.VideoCapture(str(video_path))
+    means: List[float] = []
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total < 8:
+            return False, ""
+        ax, ay, aw, ah = active_box
+        fw = min(aw, ah)
+        sq_x = max(0, ax + max(0, (aw - fw) // 2))
+        sq_y = max(0, ay + max(0, (ah - fw) // 2))
+        for k in range(8):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (k + 0.5) / 8))
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                crop = frame[sq_y:sq_y + fw, sq_x:sq_x + fw]
+                if crop.size > 0:
+                    means.append(float(crop.mean()))
+    finally:
+        cap.release()
+    if len(means) < 4:
+        return False, ""
+    dark_count = sum(1 for m in means if m < 18.0)
+    median_luma = sorted(means)[len(means) // 2]
+    if dark_count > 2:
+        return True, f"blackout/fade screen across clip ({dark_count}/{len(means)} dark frames)"
+    if median_luma < 26.0:
+        return True, f"scene too dark (median luma {median_luma:.0f})"
+    return False, ""
 
 
 def _has_audio_stream(video_path: Path) -> bool:
@@ -968,7 +1017,7 @@ def _clean_viceprint_title(raw_title: str) -> str:
     t = _clean_speakable_title(raw_title)
     if len(t) > 80:
         t = t[:77].rsplit(" ", 1)[0] + "..."
-    if "gta" not in t.lower():
+    if not re.search(r"\b(gta\s*(?:6|vi)|grand\s+theft\s+auto)\b", t, re.I):
         t = f"GTA 6 Showcase: {t}"[:80]
     return f"{t} #Shorts #GTA6"[:100]
 

@@ -367,6 +367,14 @@ def discover_viceprint_candidates(
         ranked.append(c)
 
     ranked.sort(key=lambda x: -x["score"])
+    # Preserve up to 4 Twitch VOD backups inside the returned slice so YouTube
+    # datacenter bot-blocks cannot starve Twitch discovery completely.
+    tw_ranked = [c for c in ranked if c.get("platform") == "twitch"]
+    other_ranked = [c for c in ranked if c.get("platform") != "twitch"]
+    if tw_ranked and len(other_ranked) > max(1, count - 4):
+        reserve_tw = min(4, len(tw_ranked), count)
+        keep_other = max(0, count - reserve_tw)
+        return other_ranked[:keep_other] + tw_ranked[:reserve_tw]
     return ranked[:count]
 
 
@@ -629,8 +637,33 @@ def detect_active_box(
     return cx, cy, max(2, cw), max(2, ch)
 
 
-def validate_gameplay_segment(video_path: Path) -> Tuple[bool, str, Optional[Tuple[int, int, int, int]]]:
-    """Rejects movie trailers (ultrawide letterbox), static black frames, and centered talking-head cams."""
+def _opens_on_black(video_path: Path, seconds: float = 0.5, threshold: float = 20.0):
+    """(is_black, peak_luma) for the first `seconds` of the clip. Needs opencv."""
+    try:
+        import cv2
+    except ImportError:
+        return False, None
+    cap = cv2.VideoCapture(str(video_path))
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        means: List[float] = []
+        for _ in range(max(1, int(round(fps * seconds)))):
+            ok, frame = cap.read()
+            if not ok:
+                break
+            means.append(float(frame.mean()))
+    finally:
+        cap.release()
+    if not means:
+        return False, None
+    peak = max(means)
+    return peak < threshold, peak
+
+
+def validate_gameplay_segment(
+    video_path: Path, allow_facecam: bool = False
+) -> Tuple[bool, str, Optional[Tuple[int, int, int, int]]]:
+    """Rejects trailers (ultrawide letterbox), black openings, and streamer webcams."""
     video_path = Path(video_path)
     src_w, src_h, dur = render.probe(video_path)
     if dur < 3.5:
@@ -646,13 +679,24 @@ def validate_gameplay_segment(video_path: Path) -> Tuple[bool, str, Optional[Tup
     if ah < src_h * 0.78 and (aw / max(1, ah)) >= 2.02:
         return False, f"ultrawide cinema letterbox detected ({aw}x{ah} in {src_w}x{src_h})", None
 
-    # Reject centered or fullscreen facecam / talking-head react layouts
+    # Reject streamer webcams inside the centered 1:1 crop window unless allowed
     cam = facecam.detect(video_path)
     if cam:
-        cx, _cy, cw, ch = cam
+        cx, cy, cw, ch = cam
         cam_mid_x = (cx + cw / 2.0) / max(1, src_w)
-        if 0.24 <= cam_mid_x <= 0.76 or cw > 0.45 * src_w or ch > 0.55 * src_h:
+        centered = 0.24 <= cam_mid_x <= 0.76 or cw > 0.45 * src_w or ch > 0.55 * src_h
+        if centered:
             return False, f"centered/dominant facecam reaction detected at x={cx}..{cx+cw}", None
+        fw = min(aw, ah)
+        sq_x = ax + max(0, (aw - fw) // 2)
+        sq_y = ay + max(0, (ah - fw) // 2)
+        overlaps_square = (cx < sq_x + fw) and (cx + cw > sq_x) and (cy < sq_y + fw) and (cy + ch > sq_y)
+        if overlaps_square and not allow_facecam:
+            return False, f"streamer webcam overlaps 1:1 crop at x={cx}..{cx+cw} (viceprint needs clean gameplay)", None
+
+    black, peak = _opens_on_black(video_path)
+    if black:
+        return False, f"opens on a black frame (peak luma {peak:.0f})", None
 
     return True, "ok", (ax, ay, aw, ah)
 
@@ -678,14 +722,24 @@ def build_viceprint_jumpcuts(
     if not paths:
         raise RuntimeError("No gameplay clips provided to build_viceprint_jumpcuts")
 
+    from . import audio as audio_mod
+
     infos = []
     for p in paths:
         w, h, dur = render.probe(p)
         if dur <= 0.5:
             continue
         ax, ay, aw, ah = detect_active_box(p, w, h)
-        has_aud = keep_audio and _has_audio_stream(p)
-        infos.append({"path": p, "dur": dur, "box": (ax, ay, aw, ah), "has_aud": has_aud})
+        raw_has_aud = _has_audio_stream(p)
+        has_aud = keep_audio and raw_has_aud
+        peak_offset = None
+        if raw_has_aud and dur > cut_sec + 1.0:
+            try:
+                pk, _ = audio_mod.find_audio_peak(p, target_offset=dur * 0.5, window_radius=dur * 0.45)
+                peak_offset = max(0.0, min(dur - cut_sec, pk - cut_sec * 0.35))
+            except Exception:
+                peak_offset = None
+        infos.append({"path": p, "dur": dur, "box": (ax, ay, aw, ah), "has_aud": has_aud, "peak_start": peak_offset})
 
     if not infos:
         raise RuntimeError("Invalid gameplay duration across source clips")
@@ -715,9 +769,12 @@ def build_viceprint_jumpcuts(
             # Spread cuts widely across single video
             usable = max(0.5, s_dur - cut_sec - 4.0)
             start = round(min(s_dur - 1.0, 2.0 + (c_i * max(cut_sec, usable / max(1, n_cuts))) % max(0.5, usable)), 2)
+        elif local_turn == 0 and info.get("peak_start") is not None:
+            start = round(float(info["peak_start"]), 2)
         else:
             stride = max(cut_sec + 0.3, (s_dur - cut_sec) / max(1, (n_cuts // len(infos)) + 1))
-            start = round((local_turn * stride) % max(0.1, s_dur - cut_sec), 2)
+            base_off = float(info["peak_start"]) if info.get("peak_start") is not None else 0.0
+            start = round((base_off + local_turn * stride) % max(0.1, s_dur - cut_sec), 2)
 
         seg_dur = round(min(cut_sec, max(0.5, target_duration - pos)), 2)
         if seg_dur <= 0.15:

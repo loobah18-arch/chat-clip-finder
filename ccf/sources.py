@@ -237,6 +237,7 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
             ) + [
                 "-4",
                 "-f", fmt,
+                "--add-metadata",
                 "--download-sections", section_arg,
                 "--merge-output-format", "mp4",
                 "-o", str(out_path),
@@ -272,25 +273,25 @@ def download_audio(url, out_path, cookies=None, proxy=None):
         _run(cmd, "audio download")
         return target_m4a
 
-    # YouTube audio tiers
+    # YouTube audio tiers (prefer cookieless bgutil before potentially stale cookies)
     fmt_audio = "ba/b/bestaudio/18/b"
     tiers = [
-        ("visionos", fmt_audio, "Tier 1: visionos audio (no cookies)", False),
-        ("ios", "best/18/b", "Tier 2: ios audio (no cookies)", False),
-        ("web,mweb", fmt_audio, "Tier 3: web,mweb + bgutil audio", True),
-        ("android_vr", "best/18/b", "Tier 4: android_vr audio (no cookies)", False),
-        ("android", "18/b", "Tier 5: android audio (no cookies)", False),
+        ("visionos", fmt_audio, "Tier 1: visionos audio (no cookies)", False, False),
+        ("ios", "best/18/b", "Tier 2: ios audio (no cookies)", False, False),
+        ("web,mweb", fmt_audio, "Tier 3: web,mweb + bgutil audio (no cookies)", False, True),
+        ("web,mweb", fmt_audio, "Tier 4: web,mweb + bgutil/cookies audio", True, True),
+        ("android_vr", "best/18/b", "Tier 5: android_vr audio (no cookies)", False, False),
     ]
 
     last_err = None
-    for client, fmt, label, use_cookies in tiers:
+    for client, fmt, label, use_cookies, use_pot in tiers:
         try:
             print(f"   🔄 Attempting audio download via {label}...", flush=True)
             cmd = _ytdlp_base(
                 cookies=cookies if use_cookies else None,
                 proxy=proxy,
                 client=client,
-                pot=use_cookies,
+                pot=use_pot,
                 no_cookies=not use_cookies
             ) + [
                 "-4",

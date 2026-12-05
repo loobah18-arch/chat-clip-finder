@@ -78,7 +78,7 @@ def video_graph(layout, src_w, src_h, cam=None, fps=30, active_box=None):
              f"boxblur=30:3,eq=brightness=-0.10:contrast=1.05:saturation=1.28[bg];"
              f"{fg_crop},scale=1080:1080,"
              f"unsharp=3:3:0.5:3:3:0.0,eq=contrast=1.05:saturation=1.10,setsar=1[fg];"
-             f"[bg][fg]overlay=0:{top},fps={fps}[base]")
+             f"[bg][fg]overlay=0:{top},setsar=1,fps={fps}[base]")
         return g, top + 160, 0
     if layout == "gameplay":
         fw = min(src_w, src_h) // 2 * 2       # square centre of the action, zoomed
@@ -86,7 +86,7 @@ def video_graph(layout, src_w, src_h, cam=None, fps=30, active_box=None):
         g = (f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
              f"boxblur=30:3,eq=brightness=-0.22:saturation=1.3[bg];"
              f"[0:v]crop={fw}:{fw}:(iw-{fw})/2:(ih-{fw})/2,scale=1080:{GAME_FG_H},setsar=1[fg];"
-             f"[bg][fg]overlay=0:{top},fps={fps}[base]")
+             f"[bg][fg]overlay=0:{top},setsar=1,fps={fps}[base]")
         return g, top + GAME_FG_H + 75, top - 60
     if layout == "crop":
         g = (f"[0:v]crop=floor(ih*9/16/2)*2:ih:(iw-ow)/2:0,scale=1080:1920,setsar=1,fps={fps}[base]")
@@ -164,7 +164,9 @@ def render(piece, out_path, layout="auto", cam_pos="auto", words=None, hook="", 
            "-map", f"[{last}]", "-map", "0:a?",
            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out_path)]
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+           "-map_metadata", "-1", "-map_chapters", "-1", "-dn", "-sn",
+           "-t", f"{dur:.3f}", str(out_path)]
     res = subprocess.run(cmd)
     if res.returncode != 0:
         raise RuntimeError(f"ffmpeg render failed for {piece}")

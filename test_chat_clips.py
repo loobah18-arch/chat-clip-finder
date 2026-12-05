@@ -547,6 +547,19 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertIn("No way look at that car", grounded["script"])
         self.assertNotIn("predator snake", grounded["script"].lower())
 
+    def test_viceprint_preserves_twitch_backups_and_blocks_spam_titles(self):
+        from unittest.mock import patch
+        from ccf import discover, viceprint
+
+        self.assertFalse(discover.is_gta6_gameplay("Granny Live #shorts #gta6", "gta6"))
+        yt_entries = [{"id": f"ytvid{i:06d}", "title": f"GTA 6 Secret Details #{i}", "view_count": 900000 - i * 1000, "duration": 600} for i in range(12)]
+        tw_entries = [{"id": "tw:1234567", "url": "https://www.twitch.tv/videos/1234567", "title": "GTA 6 Full Playthrough Story Mode", "channel": "Streamer", "views": 2000, "duration": 7200, "live_status": "was_live", "platform": "twitch", "gameplay_hint": True}]
+        with patch("ccf.discover._ytdlp_flat", return_value=yt_entries), \
+             patch("ccf.discover.twitch_top", return_value=tw_entries):
+            cands = viceprint.discover_viceprint_candidates(count=12)
+        self.assertEqual(len(cands), 12)
+        self.assertTrue(any(c.get("platform") == "twitch" for c in cands))
+
 
 if __name__ == "__main__":
     unittest.main()

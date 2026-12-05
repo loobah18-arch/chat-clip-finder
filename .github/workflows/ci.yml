@@ -26,6 +26,7 @@ jobs:
           python3 -m py_compile auto_clips.py chat_clips.py preflight_gate.py candle_gate.py youtube_uploader.py upload_slot.py ccf/*.py
           python3 auto_clips.py --help >/dev/null
           python3 test_chat_clips.py
+          python3 test_gamecheck.py
           python3 test_candle_gate.py
           python3 test_preflight_gate.py
           python3 test_uploader_gate.py

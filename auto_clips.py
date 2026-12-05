@@ -27,6 +27,9 @@ from ccf import captions, discover, sources
 
 STATE = Path("state/processed.json")
 EXIT_NO_CLIPS = 3
+DISCLOSURE = (
+    "AI-narrated fan-made highlight short. Footage is credited to its source below."
+)
 
 
 def load_state() -> Dict[str, Any]:
@@ -117,7 +120,7 @@ def produce_viceprint_short(
     tdl: str = "TwitchDownloaderCLI",
 ) -> List[Dict[str, Any]]:
     """Discovers fresh GTA 6 secret/gameplay footage and renders an unbranded Viceprint Short."""
-    from ccf import render, viceprint
+    from ccf import gamecheck, render, viceprint
 
     out_dir.mkdir(parents=True, exist_ok=True)
     records = _load_upload_history()
@@ -166,6 +169,9 @@ def produce_viceprint_short(
                 ok_seg, reason, _ = viceprint.validate_gameplay_segment(downloaded)
                 if not ok_seg:
                     raise RuntimeError(f"Segment rejected: {reason}")
+                ok_game, game_reason = gamecheck.verify_clip(downloaded)
+                if not ok_game:
+                    raise RuntimeError(f"Segment rejected: {game_reason}")
                 _, _, raw_dur = render.probe(downloaded)
                 words = captions.transcribe(downloaded, model_size=whisper_model)
                 print(f"   Transcribed {len(words)} spoken words in segment.", flush=True)
@@ -185,15 +191,25 @@ def produce_viceprint_short(
                         print(f"   ⚠️ Rejecting burst {b_i + 1}: {reason}", flush=True)
                         dl_path.unlink(missing_ok=True)
                         continue
+                    ok_game, game_reason = gamecheck.verify_clip(dl_path)
+                    if not ok_game:
+                        print(f"   ⚠️ Rejecting burst {b_i + 1}: {game_reason}", flush=True)
+                        dl_path.unlink(missing_ok=True)
+                        continue
                     burst_clips.append(dl_path)
 
                 if not burst_clips or (len(windows) > 1 and len(burst_clips) < 2):
                     raise RuntimeError(f"Insufficient valid GTA 6 gameplay bursts ({len(burst_clips)} valid)")
+                words = []
+                for bp in burst_clips:
+                    try:
+                        words.extend(captions.transcribe(bp, model_size=whisper_model))
+                    except Exception:
+                        continue
                 try:
-                    words = captions.transcribe(burst_clips[0], model_size=whisper_model)
                     _, _, raw_dur = render.probe(burst_clips[0])
                 except Exception:
-                    words = []
+                    raw_dur = 0.0
 
             if use_path_a:
                 # Path A: Verified YouTube GTA 6 spoken guide with dense continuous commentary
@@ -205,7 +221,7 @@ def produce_viceprint_short(
                     duration=dur, caption_style="viceprint"
                 )
                 title = viceprint._clean_viceprint_title(cand["title"])
-                desc = f"{title}\n\n#Shorts #GTA6 #Gaming"
+                desc = f"{title}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts #GTA6 #Gaming"
                 tags = ["gta 6", "gta 6 secrets", "gta 6 tips", "gta 6 gameplay", "gaming", "shorts"]
                 wc = len(words)
             else:
@@ -236,7 +252,7 @@ def produce_viceprint_short(
                     duration=dur, caption_style="viceprint"
                 )
                 title = grounded["title"]
-                desc = f"{grounded['script']}\n\n#Shorts #GTA6 #Gaming"
+                desc = f"{grounded['script']}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts #GTA6 #Gaming"
                 tags = grounded["tags"]
                 wc = len(n_words)
 
@@ -338,9 +354,12 @@ def main(argv=None):
     all_posts, done = [], 0
     if picks:
         candidates = ranked if ranked else picks
+        yt_fail_streak = 0
         for n, c in enumerate(candidates, 1):
             if done >= a.count:
                 break
+            if yt_fail_streak >= 2 and c.get("platform") == "youtube":
+                continue
             sub = out_root / f"{done + 1:02d}_{c['id'].replace(':', '_')}"
             print(f"\n🎬 [Short {done + 1}/{a.count} - Candidate {n}/{len(candidates)}] {c['channel']} | {c['title']}\n   {c['url']}", flush=True)
             cmd = [sys.executable, "chat_clips.py", "--url", c["url"], "--game", "gta6" if a.game == "gta6" else "none", "--top", str(a.top),
@@ -353,7 +372,8 @@ def main(argv=None):
             if c["platform"] == "twitch":
                 cmd += ["--tdl", a.tdl]
             cmd += passthru
-            rc = subprocess.run(cmd).returncode
+            proc = subprocess.run(cmd, capture_output=False)
+            rc = proc.returncode
             state[c["id"]] = {"title": c["title"], "channel": c["channel"], "url": c["url"],
                               "at": int(time.time()), "ok": rc == 0, "mode": "stream"}
             save_state(state)
@@ -367,6 +387,12 @@ def main(argv=None):
                 all_posts += posts
                 done += 1
             else:
+                if rc == 1 and c.get("platform") == "youtube":
+                    yt_fail_streak += 1
+                    if yt_fail_streak >= 2:
+                        print("   🛡️ Multiple YouTube downloads failed in stream mode; fast-forwarding past YouTube candidates.", flush=True)
+                elif c.get("platform") == "youtube":
+                    yt_fail_streak = 0
                 print(f"   ! skipped (exit {rc}), trying next candidate...", flush=True)
 
     if not all_posts and a.mode != "stream":

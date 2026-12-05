@@ -19,14 +19,14 @@ import urllib.request
 GTA6_RE = re.compile(r"\b(gta\s?(6|vi)|gta6|grand\s+theft\s+auto\s+(6|vi))\b", re.I)
 OTHER_GTA_RE = re.compile(r"\b(gta\s?(5|v|iv|4|3|iii|online|rp|sa)|gta5|gtav|grand\s+theft\s+auto\s+(5|v|iv)|"
                           r"san\s+andreas|vice\s+city\s+stories|liberty\s+city|red\s+dead|rdr\s?2|roleplay|\w+rp)\b", re.I)
-OTHER_GAME_RE = re.compile(r"\bplaying\s+(?!gta|grand|the\s+new\s+gta)\w", re.I)
+OTHER_GAME_RE = re.compile(r"\b(playing\s+(?!gta|grand|the\s+new\s+gta)\w|granny\b|naraka\b|bladepoint\b|fortnite\b|minecraft\b|valorant\b)\b", re.I)
 NOT_GAMEPLAY_RE = re.compile(
-    r"\b(news|leak(s|ed)?|trailer|countdown|count\s?down|everything\s+we\s+know|explained|theory|theories|"
+    r"(#shorts\b|#shortslive\b|#shortsfeed\b|\b(?:news|leak(s|ed)?|trailer|countdown|count\s?down|everything\s+we\s+know|explained|theory|theories|"
     r"predictions?|review(s|ed)?|price|pre-?order|reaction\s+to\s+(the\s+)?trailer|why\s+gta|"
     r"before\s+(gta|the\s+game|you\s+buy)|stuff\s+before|at\s+\d+\s*(am|pm)|release\s+(date|time)|unlock\s+time|podcast|tier\s?list|ranking|"
     r"top\s+\d+|\d+\s+things|watch\s+this\s+first|how\s+to\s+(start|grow)|downloading|pre-?load|"
     r"info(s|rmation)?|setup|tour|should\s+\w+\s+play|talking|awards?|screenshots?|videos?\s+per\s+day|"
-    r"comparison|compared|soon|waiting|hype\s+train|unboxing|collector'?s\s+edition|pc\s+port|specs|requirements|map\s+size)\b", re.I)
+    r"comparison|compared|soon|waiting|hype\s+train|unboxing|collector'?s\s+edition|pc\s+port|specs|requirements|map\s+size)\b)", re.I)
 GAMEPLAY_HINT_RE = re.compile(
     r"\b(gameplay|playthrough|walkthrough|let'?s\s+play|part\s*\d+|ep(isode)?\.?\s*\d+|#\d+|first\s+(time|hour|day|look)|"
     r"day\s*1|live|stream|chaos|funny|moments|rampage|heist|chase|wanted|missions?|full\s+game|blind|early\s+access|drops)\b", re.I)

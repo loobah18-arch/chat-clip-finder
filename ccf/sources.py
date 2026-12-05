@@ -209,6 +209,8 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
     tiers = [
         # Tier 1: web,mweb with PO Token / bgutil + validated cookies
         ("web,mweb", fmt_hd, "Tier 1: 1080p web,mweb + bgutil/cookies", True),
+        # Tier 1b: Default yt-dlp auto client + bgutil/cookies (unlocked HD on CI runners)
+        (None, fmt_hd, "Tier 1b: default client + bgutil/cookies", True),
         # Tier 2: Default yt-dlp auto client negotiation (no cookies)
         (None, fmt_hd, "Tier 2: auto client (no cookies)", False),
         # Tier 3: Apple VisionOS client (no cookies)

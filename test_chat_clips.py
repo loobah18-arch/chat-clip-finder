@@ -537,15 +537,29 @@ class TestChatClipFinder(unittest.TestCase):
         )
 
         grounded = viceprint.build_grounded_narration(
-            "GTA 6 Vice City Police Chase Gameplay | No Commentary #Shorts",
+            "GTA 6 Vice City Police Chase [Part 4] on the !vods channel #Shorts #GTA6",
             channel_name="ViceStreamer",
-            transcript_words=[{"w": "NO"}, {"w": "WAY"}, {"w": "LOOK"}, {"w": "AT"}, {"w": "THAT"}, {"w": "CAR"}],
+            transcript_words=[{"w": "NO"}, {"w": "WAY"}, {"w": "LOOK"}, {"w": "AT"}, {"w": "THAT"}, {"w": "CHASE"}, {"w": "RIGHT"}, {"w": "NOW"}],
             n_bursts=4,
+            is_muted=False,
         )
-        self.assertIn("Vice City Police Chase Gameplay", grounded["title"])
+        self.assertIn("Vice City Police Chase", grounded["title"])
+        self.assertNotIn("!vods", grounded["title"].lower())
+        self.assertNotIn("#", grounded["script"])
+        self.assertNotIn("!vods", grounded["script"].lower())
         self.assertIn("ViceStreamer", grounded["script"])
-        self.assertIn("No way look at that car", grounded["script"])
+        self.assertIn("No way look at that chase right now", grounded["script"])
         self.assertNotIn("predator snake", grounded["script"].lower())
+
+        # Profanity and muted Twitch voice lines must never be echoed into spoken narration
+        clean_muted = viceprint.build_grounded_narration(
+            "GTA VI Stream",
+            transcript_words=[{"w": "WE"}, {"w": "WANNA"}, {"w": "FUCKING"}, {"w": "GO"}, {"w": "NOW"}, {"w": "OK"}, {"w": "YES"}, {"w": "BOOM"}],
+            n_bursts=4,
+            is_muted=True,
+        )
+        self.assertNotIn("fuck", clean_muted["script"].lower())
+        self.assertNotIn("hear them react", clean_muted["script"].lower())
 
     def test_viceprint_preserves_twitch_backups_and_blocks_spam_titles(self):
         from unittest.mock import patch

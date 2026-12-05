@@ -178,8 +178,14 @@ def produce_viceprint_short(
                 use_path_a = _is_dense_guide_speech(words, raw_dur)
                 burst_clips = [downloaded]
             else:
-                windows = viceprint.pick_best_segments(cand.get("duration", 0), n_segments=4, seg_len=16.0)
-                print(f"   Sampling {len(windows)} spread gameplay windows (skipping intros & react trailers)...", flush=True)
+                if is_twitch:
+                    windows = viceprint.pick_twitch_peak_segments(
+                        cand["url"], cand.get("duration", 0), cand_dir, tdl=tdl, n_segments=4, seg_len=16.0
+                    )
+                    print(f"   Sampling {len(windows)} Twitch peak gameplay windows...", flush=True)
+                else:
+                    windows = viceprint.pick_best_segments(cand.get("duration", 0), n_segments=4, seg_len=16.0)
+                    print(f"   Sampling {len(windows)} spread gameplay windows (skipping intros & react trailers)...", flush=True)
                 for b_i, (start_s, end_s) in enumerate(windows):
                     if len(burst_clips) >= 4:
                         break
@@ -230,7 +236,7 @@ def produce_viceprint_short(
                     viceprint.pick_topic(records, preferred_id=topic_id)
                     if topic_id
                     else viceprint.build_grounded_narration(
-                        cand.get("title", ""), cand.get("channel", ""), words, len(burst_clips)
+                        cand.get("title", ""), cand.get("channel", ""), words, len(burst_clips), is_muted=is_twitch
                     )
                 )
                 print(f"   [Path B] Applying grounded Viceprint narration & jump-cuts for: '{grounded['title']}'", flush=True)

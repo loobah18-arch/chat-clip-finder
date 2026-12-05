@@ -53,43 +53,80 @@ def sanitize_tts_text(text: str) -> str:
     return clean_text or str(text or "").strip()
 
 
+_PROFANITY_RE = re.compile(
+    r"\b(fuck(?:ing|ed|er|s)?|shit(?:ty|ting|s)?|bitch(?:es)?|asshole|cunt|dick|pussy|nigg(?:er|a)s?)\b",
+    re.I,
+)
+
+
+def _clean_speakable_title(raw_title: str, channel_name: str = "") -> str:
+    """Strips hashtags, bot commands, VOD tags, and brackets so titles sound natural when spoken."""
+    t = str(raw_title or "")
+    t = re.sub(r"#\w+", "", t)
+    t = re.sub(r"\bon\s+the\s+!\w+(\s+channel)?\b", "", t, flags=re.I)
+    t = re.sub(r"!\w+", "", t)
+    t = re.sub(r"\[[^\]]*\]|\([^)]*(?:unmuted|vod|drops|progress)[^)]*\)", "", t, flags=re.I)
+    t = re.sub(r"\s*\|.*$", "", t)
+    t = re.sub(r"\b(?:unmuted\s+vod|live\s+vod|full\s+vod)\b", "", t, flags=re.I)
+    t = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", t)
+    t = re.sub(r"\s*[-–—:|]+\s*$", "", t)
+    t = re.sub(r"^\s*[-–—:|]+\s*", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if channel_name:
+        t = re.sub(rf"\bfrom\s+{re.escape(channel_name)}\b", "", t, flags=re.I).strip()
+    if len(t) < 8 or t.lower() in {"gta 6", "gta vi", "grand theft auto vi", "grand theft auto 6"}:
+        return "GTA 6 Gameplay Highlights"
+    return t
+
+
+def _clean_spoken_snippet(transcript_words: Optional[Sequence[Dict[str, Any]]]) -> str:
+    """Extracts a clean, profanity-free, coherent snippet when available, else empty string."""
+    raw_tokens = [
+        str(w.get("w") or w.get("word") or "").strip()
+        for w in (transcript_words or [])
+        if str(w.get("w") or w.get("word") or "").strip()
+    ]
+    if len(raw_tokens) < 8:
+        return ""
+    snippet = " ".join(raw_tokens[:12])
+    if _PROFANITY_RE.search(snippet):
+        return ""
+    alpha_tokens = [t for t in raw_tokens[:12] if re.search(r"[A-Za-z]{2,}", t)]
+    if len(alpha_tokens) < 5:
+        return ""
+    return snippet.lower().capitalize()
+
+
 def build_grounded_narration(
     source_title: str,
     channel_name: str = "",
     transcript_words: Optional[Sequence[Dict[str, Any]]] = None,
     n_bursts: int = 4,
+    is_muted: bool = False,
 ) -> Dict[str, Any]:
-    """Builds grounded narration and title matching the downloaded gameplay clips (never fabricated topics)."""
-    clean_title = _clean_viceprint_title(source_title) or "GTA 6 Gameplay Highlights"
-    clean_title = re.sub(r"\s+", " ", clean_title).strip(" -|")
+    """Builds clean, unbranded narration and upload title grounded in the downloaded clips."""
+    speak_title = _clean_speakable_title(source_title, channel_name)
+    upload_title = _clean_viceprint_title(speak_title)
     creator = re.sub(r"[^\w\s'-]", "", (channel_name or "")).strip()
 
-    spoken_tokens = [
-        str(w.get("w") or w.get("word") or "").strip()
-        for w in (transcript_words or [])
-        if str(w.get("w") or w.get("word") or "").strip()
-    ]
-    quoted = ""
-    if len(spoken_tokens) >= 6:
-        snippet = " ".join(spoken_tokens[:14]).lower().capitalize()
-        quoted = f" In this run, you hear them react right as it unfolds: {snippet}."
+    snippet = "" if is_muted else _clean_spoken_snippet(transcript_words)
+    if creator and creator.lower() not in speak_title.lower():
+        intro = f"Watch these top moments from {creator} during {speak_title}."
+    else:
+        intro = f"Watch these top moments during {speak_title}."
 
-    intro = (
-        f"Here are the wildest moments from {creator} in {clean_title}."
-        if creator and creator.lower() not in clean_title.lower()
-        else f"Here are the wildest moments from {clean_title}."
+    mid = (
+        f" At the center of this run: {snippet}."
+        if snippet
+        else f" We pulled {max(2, int(n_bursts))} standout scenes straight from the stream without any filler."
     )
     script = (
-        f"{intro}{quoted} "
-        f"Watch how these {max(2, int(n_bursts))} back-to-back gameplay highlights escalate from setup to full chaos. "
-        f"Every cut here comes straight from the live gameplay footage, with zero filler. "
-        f"Drop a comment if you spotted the cleanest play in this sequence!"
+        f"{intro}{mid} "
+        f"Every shot here comes from live in-game footage. "
+        f"Which scene stood out the most to you?"
     )
-    title = clean_title
-    if "#shorts" not in title.lower():
-        title = f"{title[:80].rstrip()} #Shorts #GTA6"
     return {
-        "title": title,
+        "title": upload_title,
         "script": sanitize_tts_text(script),
         "tags": ["gta 6", "gta 6 gameplay", "grand theft auto vi", "gaming", "shorts"],
     }
@@ -595,6 +632,51 @@ def pick_best_segments(
     return windows or [pick_best_segment("", dur, Path("."))]
 
 
+def pick_twitch_peak_segments(
+    video_url: str,
+    duration: float,
+    work_dir: Path,
+    tdl: str = "TwitchDownloaderCLI",
+    n_segments: int = 4,
+    seg_len: float = 16.0,
+) -> List[Tuple[float, float]]:
+    """Picks Twitch VOD windows anchored on real chat-activity spikes, falling back to even spread."""
+    try:
+        from . import chat as chatmod, sources
+        chat_file = sources.fetch_chat(video_url, work_dir, tdl=tdl)
+        if chat_file and Path(chat_file).is_file():
+            msgs, chat_dur = chatmod.load_chat(chat_file)
+            dur = float(duration or chat_dur or 0)
+            if msgs and dur > 140.0:
+                bucket = 10
+                nb = int(dur // bucket) + 1
+                counts = [0] * nb
+                for m in msgs:
+                    idx = int(float(m.get("t", 0)) // bucket)
+                    if 0 <= idx < nb:
+                        counts[idx] += 1
+                skip_s = int(max(60, min(dur * 0.10, 300)) // bucket)
+                end_s = max(skip_s + 1, nb - int(60 // bucket))
+                ranked_idx = sorted(range(skip_s, end_s), key=lambda i: counts[i], reverse=True)
+                peaks: List[Tuple[float, float]] = []
+                for idx in ranked_idx:
+                    if counts[idx] < 3:
+                        break
+                    t_center = idx * bucket + 5.0
+                    s = round(max(60.0, min(dur - seg_len - 5.0, t_center - seg_len * 0.65)), 2)
+                    e = round(min(dur, s + seg_len), 2)
+                    if e - s >= 6.0 and all(abs(s - ws) >= 90.0 for ws, _ in peaks):
+                        peaks.append((s, e))
+                    if len(peaks) >= n_segments + 2:
+                        break
+                if len(peaks) >= 2:
+                    peaks.sort(key=lambda w: w[0])
+                    return peaks
+    except Exception:
+        pass
+    return pick_best_segments(duration, n_segments=n_segments, seg_len=seg_len)
+
+
 def detect_active_box(
     video_path: Path, src_w: Optional[int] = None, src_h: Optional[int] = None
 ) -> Tuple[int, int, int, int]:
@@ -872,13 +954,12 @@ def mix_viceprint_audio(
 
 
 def _clean_viceprint_title(raw_title: str) -> str:
-    """Formats a crisp clickable GTA 6 Shorts title without channel branding."""
-    t = re.sub(r"\s*#shorts\b", "", raw_title or "", flags=re.I).strip()
-    t = re.sub(r"\s*\|.*$", "", t).strip()
-    if len(t) > 85:
-        t = t[:82].rsplit(" ", 1)[0] + "..."
+    """Formats a crisp clickable GTA 6 Shorts title without channel branding or Twitch bot commands."""
+    t = _clean_speakable_title(raw_title)
+    if len(t) > 80:
+        t = t[:77].rsplit(" ", 1)[0] + "..."
     if "gta" not in t.lower():
-        t = f"GTA 6 Secret: {t}"[:85]
+        t = f"GTA 6 Showcase: {t}"[:80]
     return f"{t} #Shorts #GTA6"[:100]
 
 

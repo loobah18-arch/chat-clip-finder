@@ -22,6 +22,77 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from . import captions, discover, facecam, render
 
 DEFAULT_BGM_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "viceprint_bgm.mp3"
+DEFAULT_VOICE = os.environ.get("VICEPRINT_VOICE", "en-US-AndrewMultilingualNeural")
+DEFAULT_RATE = os.environ.get("VICEPRINT_RATE", "+10%")
+DEFAULT_PITCH = os.environ.get("VICEPRINT_PITCH", "+2Hz")
+STUDIO_MIC_AF = (
+    "highpass=f=85,"
+    "equalizer=f=180:width_type=o:width=1.5:g=2.5,"
+    "equalizer=f=3200:width_type=o:width=1.5:g=2.0,"
+    "acompressor=threshold=-18dB:ratio=3:attack=5:release=60"
+)
+
+
+def sanitize_tts_text(text: str) -> str:
+    """Normalizes smart punctuation to ASCII before stripping emojis/non-ASCII for edge-tts."""
+    normalized = (
+        str(text or "")
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u02bc", "'")
+        .replace("\u201c", "")
+        .replace("\u201d", "")
+        .replace("\u2014", ", ")
+        .replace("\u2013", ", ")
+        .replace("\u2026", "...")
+        .replace("\u00a0", " ")
+    )
+    clean_text = re.sub(r"[^\x00-\x7F]+", " ", normalized).replace("*", "").replace('"', "").strip()
+    clean_text = re.sub(r"\s+", " ", clean_text)
+    clean_text = re.sub(r"\s+([,.;!?])", r"\1", clean_text)
+    return clean_text or str(text or "").strip()
+
+
+def build_grounded_narration(
+    source_title: str,
+    channel_name: str = "",
+    transcript_words: Optional[Sequence[Dict[str, Any]]] = None,
+    n_bursts: int = 4,
+) -> Dict[str, Any]:
+    """Builds grounded narration and title matching the downloaded gameplay clips (never fabricated topics)."""
+    clean_title = _clean_viceprint_title(source_title) or "GTA 6 Gameplay Highlights"
+    clean_title = re.sub(r"\s+", " ", clean_title).strip(" -|")
+    creator = re.sub(r"[^\w\s'-]", "", (channel_name or "")).strip()
+
+    spoken_tokens = [
+        str(w.get("w") or w.get("word") or "").strip()
+        for w in (transcript_words or [])
+        if str(w.get("w") or w.get("word") or "").strip()
+    ]
+    quoted = ""
+    if len(spoken_tokens) >= 6:
+        snippet = " ".join(spoken_tokens[:14]).lower().capitalize()
+        quoted = f" In this run, you hear them react right as it unfolds: {snippet}."
+
+    intro = (
+        f"Here are the wildest moments from {creator} in {clean_title}."
+        if creator and creator.lower() not in clean_title.lower()
+        else f"Here are the wildest moments from {clean_title}."
+    )
+    script = (
+        f"{intro}{quoted} "
+        f"Watch how these {max(2, int(n_bursts))} back-to-back gameplay highlights escalate from setup to full chaos. "
+        f"Every cut here comes straight from the live gameplay footage, with zero filler. "
+        f"Drop a comment if you spotted the cleanest play in this sequence!"
+    )
+    title = clean_title
+    if "#shorts" not in title.lower():
+        title = f"{title[:80].rstrip()} #Shorts #GTA6"
+    return {
+        "title": title,
+        "script": sanitize_tts_text(script),
+        "tags": ["gta 6", "gta 6 gameplay", "grand theft auto vi", "gaming", "shorts"],
+    }
 
 VICEPRINT_QUERIES = [
     "gta 6 secret",
@@ -372,15 +443,20 @@ def align_script_words(script: str, whisper_words: List[Dict[str, Any]], total_d
 
 
 async def _synthesize_edge_tts(
-    script: str, out_mp3: Path, voice: str = "en-US-ChristopherNeural", rate: str = "+18%"
+    script: str,
+    out_mp3: Path,
+    voice: str = DEFAULT_VOICE,
+    rate: str = DEFAULT_RATE,
+    pitch: str = DEFAULT_PITCH,
 ) -> Tuple[List[Dict[str, Any]], float]:
-    """Generates crisp fast-paced voiceover audio via edge-tts and derives tight word timestamps."""
+    """Generates crisp expressive voiceover audio via edge-tts and derives tight word timestamps."""
     import edge_tts
 
+    speak_text = sanitize_tts_text(script)
     try:
-        comm = edge_tts.Communicate(script, voice=voice, rate=rate, boundary="WordBoundary")
+        comm = edge_tts.Communicate(speak_text, voice=voice, rate=rate, pitch=pitch, boundary="WordBoundary")
     except TypeError:
-        comm = edge_tts.Communicate(script, voice=voice, rate=rate)
+        comm = edge_tts.Communicate(speak_text, voice=voice, rate=rate, pitch=pitch)
 
     word_events = []
     sentences = []
@@ -456,10 +532,14 @@ async def _synthesize_edge_tts(
 
 
 def synthesize_narration(
-    script: str, out_mp3: Path, voice: str = "en-US-ChristopherNeural", rate: str = "+18%"
+    script: str,
+    out_mp3: Path,
+    voice: str = DEFAULT_VOICE,
+    rate: str = DEFAULT_RATE,
+    pitch: str = DEFAULT_PITCH,
 ) -> Tuple[List[Dict[str, Any]], float]:
-    """Sync wrapper for edge-tts synthesis."""
-    return asyncio.run(_synthesize_edge_tts(script, out_mp3, voice=voice, rate=rate))
+    """Sync wrapper for edge-tts synthesis matching auto-clipper voice and expression."""
+    return asyncio.run(_synthesize_edge_tts(script, out_mp3, voice=voice, rate=rate, pitch=pitch))
 
 
 def pick_best_segment(video_url: str, duration: float, work_dir: Path, target_len: float = 54.0,
@@ -702,7 +782,7 @@ def mix_viceprint_audio(
 
     if has_bgm and has_game:
         af = (
-            "[1:a]aresample=48000,volume=1.05,asplit=3[narr_sc1][narr_sc2][narr_mix];"
+            f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35,asplit=3[narr_sc1][narr_sc2][narr_mix];"
             "[2:a]aresample=48000,volume=0.14[bgm_raw];"
             "[bgm_raw][narr_sc1]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250[bgm_duck];"
             "[0:a]aresample=48000,volume=0.13[game_raw];"
@@ -711,20 +791,20 @@ def mix_viceprint_audio(
         )
     elif has_bgm:
         af = (
-            "[1:a]aresample=48000,volume=1.05,asplit=2[narr_sc][narr_mix];"
+            f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35,asplit=2[narr_sc][narr_mix];"
             "[2:a]aresample=48000,volume=0.15[bgm_raw];"
             "[bgm_raw][narr_sc]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250[bgm_duck];"
             "[narr_mix][bgm_duck]amix=inputs=2:duration=first:normalize=0[aout]"
         )
     elif has_game:
         af = (
-            "[1:a]aresample=48000,volume=1.05,asplit=2[narr_sc][narr_mix];"
+            f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35,asplit=2[narr_sc][narr_mix];"
             "[0:a]aresample=48000,volume=0.15[game_raw];"
             "[game_raw][narr_sc]sidechaincompress=threshold=0.05:ratio=5:attack=20:release=250[game_duck];"
             "[narr_mix][game_duck]amix=inputs=2:duration=first:normalize=0[aout]"
         )
     else:
-        af = "[1:a]aresample=48000,volume=1.05[aout]"
+        af = f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35[aout]"
 
     subprocess.run([
         "ffmpeg", "-y", "-loglevel", "error", *inputs,

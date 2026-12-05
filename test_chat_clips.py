@@ -524,6 +524,29 @@ class TestChatClipFinder(unittest.TestCase):
             auto_clips.main(["--help"])
         self.assertEqual(cm.exception.code, 0)
 
+    def test_viceprint_andrew_voice_expression_and_grounded_narration(self):
+        from ccf import viceprint
+        self.assertEqual(viceprint.DEFAULT_VOICE, "en-US-AndrewMultilingualNeural")
+        self.assertEqual(viceprint.DEFAULT_RATE, "+10%")
+        self.assertEqual(viceprint.DEFAULT_PITCH, "+2Hz")
+        self.assertIn("highpass=f=85", viceprint.STUDIO_MIC_AF)
+
+        self.assertEqual(
+            viceprint.sanitize_tts_text("GTA\u2019s wildest world\u2019s moment \u2014 don\u2019t blink"),
+            "GTA's wildest world's moment, don't blink",
+        )
+
+        grounded = viceprint.build_grounded_narration(
+            "GTA 6 Vice City Police Chase Gameplay | No Commentary #Shorts",
+            channel_name="ViceStreamer",
+            transcript_words=[{"w": "NO"}, {"w": "WAY"}, {"w": "LOOK"}, {"w": "AT"}, {"w": "THAT"}, {"w": "CAR"}],
+            n_bursts=4,
+        )
+        self.assertIn("Vice City Police Chase Gameplay", grounded["title"])
+        self.assertIn("ViceStreamer", grounded["script"])
+        self.assertIn("No way look at that car", grounded["script"])
+        self.assertNotIn("predator snake", grounded["script"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

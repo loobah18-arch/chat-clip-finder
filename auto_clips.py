@@ -122,11 +122,9 @@ def produce_viceprint_short(
     out_dir.mkdir(parents=True, exist_ok=True)
     records = _load_upload_history()
     seen_ids = {k for k, v in state.items() if isinstance(v, dict) and v.get("ok", False)} | _uploaded_source_ids(records)
-    topic = viceprint.pick_topic(records, preferred_id=topic_id)
-
     print("🔎 Searching for fresh GTA 6 secrets, tips & gameplay footage for Viceprint mode...", flush=True)
     candidates = viceprint.discover_viceprint_candidates(
-        count=12, seen_ids=seen_ids, cookies=cookies, proxy=proxy, extra_query=topic.get("search_query")
+        count=12, seen_ids=seen_ids, cookies=cookies, proxy=proxy
     )
     if not candidates:
         print("   ! No fresh Viceprint candidates found after filtering.", flush=True)
@@ -191,6 +189,11 @@ def produce_viceprint_short(
 
                 if not burst_clips or (len(windows) > 1 and len(burst_clips) < 2):
                     raise RuntimeError(f"Insufficient valid GTA 6 gameplay bursts ({len(burst_clips)} valid)")
+                try:
+                    words = captions.transcribe(burst_clips[0], model_size=whisper_model)
+                    _, _, raw_dur = render.probe(burst_clips[0])
+                except Exception:
+                    words = []
 
             if use_path_a:
                 # Path A: Verified YouTube GTA 6 spoken guide with dense continuous commentary
@@ -206,10 +209,17 @@ def produce_viceprint_short(
                 tags = ["gta 6", "gta 6 secrets", "gta 6 tips", "gta 6 gameplay", "gaming", "shorts"]
                 wc = len(words)
             else:
-                # Path B: Multi-scene 3.2s jumpcuts + fast ~180 WPM edge-tts narration + ducked BGM
-                print(f"   [Path B] Applying Viceprint narration & multi-scene 3.2s jump-cuts for topic: '{topic['title']}'", flush=True)
+                # Path B: Multi-scene jumpcuts + grounded narration matched to the actual footage
+                grounded = (
+                    viceprint.pick_topic(records, preferred_id=topic_id)
+                    if topic_id
+                    else viceprint.build_grounded_narration(
+                        cand.get("title", ""), cand.get("channel", ""), words, len(burst_clips)
+                    )
+                )
+                print(f"   [Path B] Applying grounded Viceprint narration & jump-cuts for: '{grounded['title']}'", flush=True)
                 narration_mp3 = cand_dir / "narration.mp3"
-                n_words, dur = viceprint.synthesize_narration(topic["script"], narration_mp3)
+                n_words, dur = viceprint.synthesize_narration(grounded["script"], narration_mp3)
                 jumpcut_vid = cand_dir / "jumpcut.mp4"
                 keep_game_aud = not is_twitch  # mute Twitch voice chat/mic; only mix clean non-vocal YT game SFX
                 viceprint.build_viceprint_jumpcuts(
@@ -225,9 +235,9 @@ def produce_viceprint_short(
                     hook="", credit="", progress_bar=True, require_cam=False,
                     duration=dur, caption_style="viceprint"
                 )
-                title = topic["title"]
-                desc = f"{topic['script']}\n\n#Shorts #GTA6 #Gaming"
-                tags = topic["tags"]
+                title = grounded["title"]
+                desc = f"{grounded['script']}\n\n#Shorts #GTA6 #Gaming"
+                tags = grounded["tags"]
                 wc = len(n_words)
 
             state[cand["id"]] = {

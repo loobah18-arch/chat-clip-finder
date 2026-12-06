@@ -405,28 +405,28 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
         found = _find_media_file(out_path)
         return found or out_path
 
-    # YouTube: Multi-tier cascading fallback (prefers WARP automated IP + HD, then direct/cookies)
+    # YouTube: Multi-tier cascading fallback (fast non-stalling WARP tiers first, then direct/cookies)
     fmt_hd = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/22/b[height>=720]"
     fmt_any = "bestvideo[height<=1080][height>=360]+bestaudio/best[height<=1080][height>=360]/22/18"
     warp = None if proxy else _warp_proxy()
     tiers: List[tuple] = []
     if warp:
         tiers.extend([
-            ("tv,web_safari,mweb,web", fmt_hd, "WARP Tier 1: 1080p tv,web_safari,mweb,web (no cookies)", False, warp),
-            ("web_safari", fmt_hd, "WARP Tier 2: 1080p web_safari (no cookies)", False, warp),
-            ("ios", fmt_hd, "WARP Tier 3: 1080p ios (no cookies)", False, warp),
-            ("tv,web_safari,mweb,web", fmt_hd, "WARP Tier 4: 1080p tv,web_safari,mweb,web + cookies", True, warp),
-            ("tv,web_safari,mweb,web", fmt_any, "WARP Tier 5: mp4 fallback (no cookies)", False, warp),
+            ("visionos", fmt_hd, "WARP Tier 1: 1080p visionos (no cookies)", False, warp),
+            ("android_vr", fmt_hd, "WARP Tier 2: 1080p android_vr (no cookies)", False, warp),
+            ("web", fmt_hd, "WARP Tier 3: 1080p web + bgutil (no cookies)", False, warp),
+            ("ios", fmt_any, "WARP Tier 4: mp4/HLS ios (no cookies)", False, warp),
+            ("visionos,android_vr,ios", fmt_any, "WARP Tier 5: mobile mp4 fallback (no cookies)", False, warp),
+            ("web,tv", fmt_any, "WARP Tier 6: web,tv + bgutil fallback (no cookies)", False, warp),
         ])
     tiers.extend([
         ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True, proxy),
         ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True, proxy),
-        ("web_safari", fmt_hd, "Tier 2: 1080p web_safari + bgutil (no cookies)", False, proxy),
-        ("visionos", fmt_hd, "Tier 3: 1080p visionos (no cookies)", False, proxy),
-        ("ios", fmt_hd, "Tier 4: 1080p ios HLS (no cookies)", False, proxy),
-        ("android_vr", fmt_hd, "Tier 5: 1080p android_vr (no cookies)", False, proxy),
-        ("tv,web_safari,mweb,web", fmt_any, "Tier 6: mp4 fallback tv,web_safari,mweb,web + cookies", True, proxy),
-        ("tv,web_safari,mweb,web", "18/22/best[height>=360]", "Tier 7: progressive fallback (no cookies)", False, proxy),
+        ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False, proxy),
+        ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False, proxy),
+        ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False, proxy),
+        ("tv,web_safari,mweb,web", fmt_any, "Tier 5: mp4 fallback tv,web_safari,mweb,web + cookies", True, proxy),
+        ("web_safari", fmt_any, "Tier 6: web_safari + bgutil fallback (no cookies)", False, proxy),
     ])
 
     last_err = None
@@ -449,7 +449,7 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
                 "-o", str(out_path),
                 url
             ]
-            _run(cmd, f"segment download ({client})", env=_subprocess_env(tier_proxy))
+            _run(cmd, f"segment download ({client})", timeout=90, env=_subprocess_env(tier_proxy))
             found = _find_media_file(out_path)
             if found:
                 print(f"   ✅ Segment downloaded successfully via {client}", flush=True)

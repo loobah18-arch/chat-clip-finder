@@ -217,6 +217,8 @@ def upload_short(video_path: Path, title: str, description: str = "", tags: list
             "description": (description or f"{clean_title}\n\n#Shorts #Gaming #TwitchHighlights")[:4900],
             "tags": [t.replace("#", "") for t in tags],
             "categoryId": "20",  # Gaming
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en",
         },
         "status": {
             "privacyStatus": privacy,

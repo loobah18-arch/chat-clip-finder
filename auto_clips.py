@@ -180,11 +180,11 @@ def produce_viceprint_short(
             else:
                 if is_twitch:
                     windows = viceprint.pick_twitch_peak_segments(
-                        cand["url"], cand.get("duration", 0), cand_dir, tdl=tdl, n_segments=4, seg_len=16.0
+                        cand["url"], cand.get("duration", 0), cand_dir, tdl=tdl, n_segments=8, seg_len=16.0
                     )
                     print(f"   Sampling {len(windows)} Twitch peak gameplay windows...", flush=True)
                 else:
-                    windows = viceprint.pick_best_segments(cand.get("duration", 0), n_segments=4, seg_len=16.0)
+                    windows = viceprint.pick_best_segments(cand.get("duration", 0), n_segments=8, seg_len=16.0)
                     print(f"   Sampling {len(windows)} spread gameplay windows (skipping intros & react trailers)...", flush=True)
                 cam_rejects = 0
                 for b_i, (start_s, end_s) in enumerate(windows):
@@ -197,13 +197,13 @@ def produce_viceprint_short(
                     if not ok_seg:
                         print(f"   ⚠️ Rejecting burst {b_i + 1}: {reason}", flush=True)
                         dl_path.unlink(missing_ok=True)
-                        if "webcam" in reason.lower() or "facecam" in reason.lower():
+                        if any(tok in reason.lower() for tok in ("webcam", "facecam", "overlay")):
                             cam_rejects += 1
                             if cam_rejects >= 2:
                                 for prev_clip in burst_clips:
                                     prev_clip.unlink(missing_ok=True)
                                 burst_clips.clear()
-                                raise RuntimeError("Persistent streamer webcam detected across multiple bursts; skipping VOD for clean Viceprint gameplay")
+                                raise RuntimeError("Persistent streamer webcam/overlay detected across multiple bursts; skipping VOD for clean Viceprint gameplay")
                         continue
                     ok_game, game_reason = gamecheck.verify_clip(dl_path)
                     if not ok_game:
@@ -214,6 +214,11 @@ def produce_viceprint_short(
 
                 if not burst_clips:
                     raise RuntimeError("No valid GTA 6 gameplay bursts passed validation")
+                if len(windows) > 1 and len(burst_clips) < 2:
+                    for prev_clip in burst_clips:
+                        prev_clip.unlink(missing_ok=True)
+                    burst_clips.clear()
+                    raise RuntimeError("Insufficient distinct gameplay bursts (< 2 valid bursts); skipping to avoid repetitive 1-clip Short")
                 words = []
                 for bp in burst_clips:
                     try:
@@ -236,7 +241,7 @@ def produce_viceprint_short(
                 )
                 title = viceprint._clean_viceprint_title(cand["title"])
                 desc = f"{title}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts #GTA6 #Gaming"
-                tags = ["gta 6", "gta 6 secrets", "gta 6 tips", "gta 6 gameplay", "gaming", "shorts"]
+                tags = viceprint.build_viceprint_tags(title)
                 wc = len(words)
             else:
                 # Path B: Multi-scene jumpcuts + grounded narration matched to the actual footage
@@ -244,7 +249,12 @@ def produce_viceprint_short(
                     viceprint.pick_topic(records, preferred_id=topic_id)
                     if topic_id
                     else viceprint.build_grounded_narration(
-                        cand.get("title", ""), cand.get("channel", ""), words, len(burst_clips), is_muted=is_twitch
+                        cand.get("title", ""),
+                        cand.get("channel", ""),
+                        words,
+                        len(burst_clips),
+                        is_muted=is_twitch,
+                        history_records=records,
                     )
                 )
                 print(f"   [Path B] Applying grounded Viceprint narration & jump-cuts for: '{grounded['title']}'", flush=True)

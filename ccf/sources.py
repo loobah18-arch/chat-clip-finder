@@ -16,6 +16,7 @@ from typing import Optional
 
 YT_RE = re.compile(r"(youtube\.com|youtu\.be)/", re.I)
 TWITCH_RE = re.compile(r"(twitch\.tv/videos/|^\d{6,}$)", re.I)
+_tdl_video_broken = False
 
 
 def kind_of(url):
@@ -174,10 +175,11 @@ def _find_media_file(path: Path) -> Optional[Path]:
 
 def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="TwitchDownloaderCLI"):
     """Download only [start, end] seconds of the video, 1080p max."""
+    global _tdl_video_broken
     from .timefmt import hms
     out_path = Path(out_path)
     k = kind_of(url)
-    if k == "twitch" and (shutil.which(tdl) or Path(tdl).exists()):
+    if k == "twitch" and not _tdl_video_broken and (shutil.which(tdl) or Path(tdl).exists()):
         tw_id_match = re.search(r"(\d{6,})", url)
         tw_id = tw_id_match.group(1) if tw_id_match else url
         try:
@@ -187,6 +189,8 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
             if found:
                 return found
         except Exception as e:
+            if "exit -" in str(e) or "Program.Main" in str(e):
+                _tdl_video_broken = True
             print(f"   ⚠️ TwitchDownloaderCLI failed: {e}; falling back to yt-dlp for Twitch...", flush=True)
 
     if k == "file":
@@ -198,6 +202,7 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
     if k != "youtube":
         cmd = _ytdlp_base(cookies, proxy, no_cookies=True) + [
             "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/b[height<=1080]",
+            "--add-metadata",
             "--download-sections", f"*{start:.2f}-{end:.2f}", "--force-keyframes-at-cuts",
             "--merge-output-format", "mp4", "-o", str(out_path), url]
         _run(cmd, "segment download")

@@ -647,6 +647,62 @@ class TestChatClipFinder(unittest.TestCase):
                 posts = auto_clips.produce_viceprint_short(td, state={})
             self.assertEqual(posts, [])
 
+    def test_non_english_filter_and_twitch_stream_category(self):
+        from ccf import discover
+        self.assertFalse(discover.is_english_candidate("GTA 6 EN 2055 !!", language="es"))
+        self.assertFalse(discover.is_english_candidate("GTA 6 EN 2055 !!"))
+        self.assertFalse(discover.is_english_candidate("WE FOUND GOLD IN SEA | GTA 6 PART 2 (HINDI DUBBED)"))
+        self.assertTrue(discover.is_english_candidate("GTA 6 Vice City Free Roam", language="en"))
+        self.assertTrue(discover.is_gta6_gameplay("Vice City Tonight", game="gta6", category_gta6=True))
+        self.assertFalse(discover.is_gta6_gameplay("Just Chatting with GTA 6 trailer", game="gta6", category_gta6=True))
+
+    def test_viceprint_rejects_single_burst_and_upgrades_narration_seo(self):
+        from unittest.mock import patch
+        import auto_clips
+        from ccf import viceprint
+
+        # Upgraded narration should be ~95+ words, free of generic AI filler, and build rich SEO tags
+        res = viceprint.build_grounded_narration(
+            "GTA 6 EN 2055 !!",
+            channel_name="whitemask2055",
+            n_bursts=4,
+            is_muted=True,
+            history_records=[{"title": "GTA 6 Vice City Chaos Escalated Fast! #Shorts #GTA6"}],
+        )
+        self.assertNotIn("2055", res["title"])
+        self.assertNotIn("without any filler", res["script"].lower())
+        self.assertGreaterEqual(len(res["script"].split()), 85)
+        self.assertGreaterEqual(len(res["tags"]), 12)
+
+        # Single surviving 16s burst from a multi-window VOD must be rejected (no 15s single-clip loops)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            cand = [{"id": "tw:777", "url": "https://www.twitch.tv/videos/777", "title": "GTA 6 Gameplay", "channel": "Runner", "duration": 7200, "platform": "twitch"}]
+            def fake_dl(url, s, e, out_p, **kw):
+                Path(out_p).write_bytes(b"fake")
+                return Path(out_p)
+            verdicts = [
+                (True, "ok", (0, 0, 1920, 1080)),
+                (False, "could not confirm GTA 6 footage", None),
+                (False, "opens on a black frame", None),
+                (False, "ultrawide cinema letterbox", None),
+            ]
+            with patch("auto_clips._load_upload_history", return_value=[]), \
+                 patch("ccf.viceprint.discover_viceprint_candidates", return_value=cand), \
+                 patch("ccf.viceprint.pick_twitch_peak_segments", return_value=[(100, 116), (200, 216), (300, 316), (400, 416)]), \
+                 patch("ccf.sources.download_section", side_effect=fake_dl), \
+                 patch("ccf.viceprint.validate_gameplay_segment", side_effect=verdicts), \
+                 patch("ccf.gamecheck.verify_clip", return_value=(True, "ok")), \
+                 patch("auto_clips.save_state"):
+                posts = auto_clips.produce_viceprint_short(td, state={})
+            self.assertEqual(posts, [])
+
+    def test_viceprint_audio_stereo_and_twitch_metadata_flag(self):
+        import inspect
+        from ccf import sources, viceprint
+        self.assertIn("--add-metadata", inspect.getsource(sources.download_section))
+        self.assertIn("aformat=channel_layouts=stereo", inspect.getsource(viceprint.mix_viceprint_audio))
+
 
 if __name__ == "__main__":
     unittest.main()

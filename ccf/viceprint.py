@@ -76,13 +76,18 @@ def _clean_speakable_title(raw_title: str, channel_name: str = "") -> str:
         flags=re.I,
     )
     t = re.sub(r"\b(?:unmuted\s+vod|live\s+vod|full\s+vod)\b", "", t, flags=re.I)
+    t = re.sub(r"\ben\s+20\d{2}\b", "", t, flags=re.I)
     t = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", t)
+    t = re.sub(r"[!?]{2,}", "", t)
     t = re.sub(r"\s*[-–—:|]+\s*$", "", t)
     t = re.sub(r"^\s*[-–—:|]+\s*", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     if channel_name:
         t = re.sub(rf"\bfrom\s+{re.escape(channel_name)}\b", "", t, flags=re.I).strip()
-    if len(t) < 8 or t.lower() in {"gta 6", "gta vi", "grand theft auto vi", "grand theft auto 6"}:
+    if len(t) < 8 or t.lower() in {
+        "gta 6", "gta vi", "grand theft auto vi", "grand theft auto 6",
+        "gta 6 stream", "gta vi stream", "gta 6 live", "gta vi live",
+    }:
         return "GTA 6 Gameplay Highlights"
     return t
 
@@ -105,43 +110,115 @@ def _clean_spoken_snippet(transcript_words: Optional[Sequence[Dict[str, Any]]]) 
     return snippet.lower().capitalize()
 
 
+GENERIC_VICEPRINT_TITLES = [
+    "GTA 6 Vice City Chaos Escalated Fast! #Shorts #GTA6",
+    "Nobody Expected This Moment in GTA 6! #Shorts #GTA6",
+    "GTA 6 Open World Details Look Unreal! #Shorts #GTA6",
+    "Vice City Streets Have Zero Chill in GTA 6! #Shorts #GTA6",
+    "How Did He Survive This in GTA 6? #Shorts #GTA6",
+    "Rockstar Packed GTA 6 With Wild Details! #Shorts #GTA6",
+]
+
+
+def build_viceprint_tags(title: str = "") -> List[str]:
+    """Builds 12-14 targeted GTA 6 Shorts SEO tags without duplicates."""
+    base = [
+        "gta 6",
+        "gta 6 gameplay",
+        "grand theft auto vi",
+        "grand theft auto 6",
+        "gta 6 clips",
+        "gta 6 moments",
+        "gta 6 secrets",
+        "vice city",
+        "leonida",
+        "rockstar games",
+        "gta 6 shorts",
+        "gaming",
+        "shorts",
+    ]
+    low = (title or "").lower()
+    if "police" in low or "chase" in low or "cop" in low:
+        base.insert(3, "gta 6 police chase")
+    elif "heist" in low or "mission" in low:
+        base.insert(3, "gta 6 mission")
+    return base[:14]
+
+
+def _pick_curated_title(speak_title: str, history_records: Optional[Sequence[Dict[str, Any]]] = None) -> str:
+    """Uses cleaned scene title when descriptive; picks fresh high-CTR title when source title is generic."""
+    generic = speak_title.lower() in {"gta 6 gameplay highlights", "gta 6 stream", "gta vi stream"}
+    if not generic:
+        return _clean_viceprint_title(speak_title)
+    used = {str(r.get("title") or "").lower() for r in (history_records or []) if isinstance(r, dict)}
+    for cand in GENERIC_VICEPRINT_TITLES:
+        if cand.lower() not in used:
+            return cand
+    return GENERIC_VICEPRINT_TITLES[len(history_records or []) % len(GENERIC_VICEPRINT_TITLES)]
+
+
 def build_grounded_narration(
     source_title: str,
     channel_name: str = "",
     transcript_words: Optional[Sequence[Dict[str, Any]]] = None,
     n_bursts: int = 4,
     is_muted: bool = False,
+    history_records: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Builds clean, unbranded narration and upload title grounded in the downloaded clips."""
+    """Builds ~38s unbranded retention narration and SEO title grounded in downloaded gameplay."""
     speak_title = _clean_speakable_title(source_title, channel_name)
-    upload_title = _clean_viceprint_title(speak_title)
+    upload_title = _pick_curated_title(speak_title, history_records=history_records)
     creator = re.sub(r"[^\w\s'-]", "", (channel_name or "")).strip()
+    is_generic = speak_title.lower() == "gta 6 gameplay highlights"
 
     snippet = "" if is_muted else _clean_spoken_snippet(transcript_words)
-    if creator and creator.lower() not in speak_title.lower():
-        intro = f"Watch these top moments from {creator} during {speak_title}."
-    else:
-        intro = f"Watch these top moments during {speak_title}."
+    low_ctx = f"{speak_title} {snippet}".lower()
 
-    burst_line = (
-        " We highlighted a standout sequence straight from the stream without any filler."
-        if int(n_bursts) <= 1
-        else f" We pulled {int(n_bursts)} standout scenes straight from the stream without any filler."
+    if any(k in low_ctx for k in ("police", "chase", "cop", "wanted", "escape", "arrest")):
+        hook = "Nobody expected the heat in Vice City to escalate this fast."
+        angle = (
+            "One wrong move pulls law enforcement from every corner of the block, "
+            "forcing split-second turns through tight city lanes before roadblocks lock down."
+        )
+    elif any(k in low_ctx for k in ("heist", "mission", "rob", "vault", "finale", "steal")):
+        hook = "This GTA 6 sequence goes sideways in a matter of seconds."
+        angle = (
+            "Notice how fast the pacing shifts from quiet setup to total chaos, "
+            "testing timing, positioning, and every getaway angle under pressure."
+        )
+    else:
+        hook = "Watch how quickly Vice City turns routine gameplay into pure chaos."
+        angle = (
+            "From sharp street lighting to unpredictable NPC reactions around every corner, "
+            "the open world in GTA 6 punishes hesitation the second you drop your guard."
+        )
+
+    if creator and not is_generic and creator.lower() not in speak_title.lower():
+        setup = f"During {speak_title} with {creator}, the whole run flips on a dime."
+    elif creator:
+        setup = f"In this Vice City session from {creator}, things spin out of control fast."
+    elif not is_generic:
+        setup = f"During {speak_title}, everything escalates the moment the pressure hits."
+    else:
+        setup = "Across this GTA 6 Vice City run, every second packs a wild surprise."
+
+    n_count = max(1, int(n_bursts))
+    if snippet:
+        mid = f"At the center of this run: {snippet}. {angle}"
+    elif n_count == 1:
+        mid = f"Stay locked on this uncut sequence as the action unfolds. {angle}"
+    else:
+        mid = f"Across {n_count} fast-paced gameplay cuts, you can watch the tension climb frame by frame. {angle}"
+
+    outro = (
+        "Most players miss how much detail Rockstar built into moments like this until it is too late. "
+        "Drop a comment on which part caught you off guard first, and subscribe for daily GTA 6 clips."
     )
-    mid = (
-        f" At the center of this run: {snippet}."
-        if snippet
-        else burst_line
-    )
-    script = (
-        f"{intro}{mid} "
-        f"Every shot here comes from live in-game footage. "
-        f"Which scene stood out the most to you?"
-    )
+    script = f"{hook} {setup} {mid} {outro}"
     return {
         "title": upload_title,
         "script": sanitize_tts_text(script),
-        "tags": ["gta 6", "gta 6 gameplay", "grand theft auto vi", "gaming", "shorts"],
+        "tags": build_viceprint_tags(upload_title),
     }
 
 VICEPRINT_QUERIES = [
@@ -398,6 +475,8 @@ def discover_viceprint_candidates(
     for c in by_id.values():
         if c["id"] in seen:
             continue
+        if not discover.is_english_candidate(c.get("title", ""), c.get("language", "")):
+            continue
         dur = float(c.get("duration") or 0)
         if dur and (dur < min_duration or dur > max_duration):
             continue
@@ -636,15 +715,15 @@ def pick_best_segments(
         s = min(skip, max(0.0, dur - 54.0))
         return [(round(s, 2), round(min(dur, s + 54.0), 2))]
 
-    # Sample well past streamer intro (~28% to ~80% across VOD)
-    ratios = [0.28, 0.45, 0.62, 0.78, 0.36, 0.54]
+    # Sample well past streamer intro (~22% to ~86% across VOD)
+    ratios = [0.28, 0.45, 0.62, 0.78, 0.36, 0.54, 0.70, 0.85, 0.23, 0.40, 0.58, 0.74]
     windows: List[Tuple[float, float]] = []
     for r in ratios:
         s = round(max(12.0, min(dur - seg_len - 5.0, dur * r)), 2)
         e = round(min(dur, s + seg_len), 2)
         if e - s >= 6.0 and all(abs(s - ws) >= seg_len for ws, _ in windows):
             windows.append((s, e))
-        if len(windows) >= n_segments + 2:
+        if len(windows) >= max(n_segments + 4, 8):
             break
     return windows or [pick_best_segment("", dur, Path("."))]
 
@@ -657,7 +736,7 @@ def pick_twitch_peak_segments(
     n_segments: int = 4,
     seg_len: float = 16.0,
 ) -> List[Tuple[float, float]]:
-    """Picks Twitch VOD windows anchored on real chat-activity spikes, falling back to even spread."""
+    """Picks Twitch VOD windows anchored on real chat-activity spikes, topped up with even spread."""
     try:
         from . import chat as chatmod, sources
         chat_file = sources.fetch_chat(video_url, work_dir, tdl=tdl, timeout=45)
@@ -676,6 +755,7 @@ def pick_twitch_peak_segments(
                 end_s = max(skip_s + 1, nb - int(60 // bucket))
                 ranked_idx = sorted(range(skip_s, end_s), key=lambda i: counts[i], reverse=True)
                 peaks: List[Tuple[float, float]] = []
+                want = max(n_segments + 4, 8)
                 for idx in ranked_idx:
                     if counts[idx] < 3:
                         break
@@ -684,9 +764,14 @@ def pick_twitch_peak_segments(
                     e = round(min(dur, s + seg_len), 2)
                     if e - s >= 6.0 and all(abs(s - ws) >= 90.0 for ws, _ in peaks):
                         peaks.append((s, e))
-                    if len(peaks) >= n_segments + 2:
+                    if len(peaks) >= want:
                         break
                 if len(peaks) >= 2:
+                    for s, e in pick_best_segments(dur, n_segments=want, seg_len=seg_len):
+                        if len(peaks) >= want:
+                            break
+                        if all(abs(s - ws) >= seg_len for ws, _ in peaks):
+                            peaks.append((s, e))
                     peaks.sort(key=lambda w: w[0])
                     return peaks
     except Exception:
@@ -759,10 +844,109 @@ def _opens_on_black(video_path: Path, seconds: float = 0.5, threshold: float = 2
     return peak < threshold, peak
 
 
+def _detect_corner_overlay_in_square(
+    video_path: Path, active_box: Tuple[int, int, int, int]
+) -> Tuple[bool, str]:
+    """Detects persistent PiP / empty webcam corner boxes overlapping the centered 1:1 square."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return False, ""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return False, ""
+    frames = []
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total < 8:
+            return False, ""
+        ax, ay, aw, ah = active_box
+        fw = min(aw, ah)
+        sq_x = max(0, ax + max(0, (aw - fw) // 2))
+        sq_y = max(0, ay + max(0, (ah - fw) // 2))
+        for k in range(10):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (k + 0.5) / 10))
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                crop = frame[sq_y:sq_y + fw, sq_x:sq_x + fw]
+                if crop.size > 0:
+                    gray = cv2.cvtColor(cv2.resize(crop, (64, 64)), cv2.COLOR_BGR2GRAY)
+                    frames.append(gray.astype(np.int16))
+    finally:
+        cap.release()
+    if len(frames) < 8:
+        return False, ""
+    changes = sum(1 for a, b in zip(frames, frames[1:]) if float(np.abs(a - b).mean()) > 2.5)
+    if changes < 2:
+        return False, ""
+
+    stack = np.stack(frames, axis=0)
+    dx = np.abs(stack[:, :, 2:] - stack[:, :, :-2])
+    dy = np.abs(stack[:, 2:, :] - stack[:, :-2, :])
+    grad = dx[:, 1:-1, :] + dy[:, :, 1:-1]
+    need = int(0.8 * len(frames))
+    persist = (grad > 22).sum(axis=0) >= need  # 62x62
+    H, W = persist.shape
+    qw, qh = W // 4, H // 3
+    corners = {
+        "top-left": persist[:qh, :qw],
+        "top-right": persist[:qh, W - qw:],
+        "bottom-left": persist[H - qh:, :qw],
+        "bottom-right": persist[H - qh:, W - qw:],
+    }
+    centre = float(persist[qh:2 * qh, qw:W - qw].mean())
+    for name, box in corners.items():
+        score = float(box.mean())
+        col_line = float(box.mean(axis=0).max())
+        row_line = float(box.mean(axis=1).max())
+        if (score >= 0.08 and score > 3.0 * max(centre, 0.01)) or (max(col_line, row_line) >= 0.45 and centre < 0.08):
+            return True, f"persistent corner webcam/overlay box overlapping 1:1 crop ({name})"
+    return False, ""
+
+
+def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int]) -> Tuple[bool, str]:
+    """Rejects completely stagnant/menu/paused bursts where gameplay barely moves."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return True, ""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return True, ""
+    samples = []
+    try:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total < 6:
+            return True, ""
+        ax, ay, aw, ah = active_box
+        fw = min(aw, ah)
+        sq_x = max(0, ax + max(0, (aw - fw) // 2))
+        sq_y = max(0, ay + max(0, (ah - fw) // 2))
+        for k in range(8):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (k + 0.5) / 8))
+            ok, frame = cap.read()
+            if ok and frame is not None:
+                crop = frame[sq_y:sq_y + fw, sq_x:sq_x + fw]
+                if crop.size > 0:
+                    gray = cv2.cvtColor(cv2.resize(crop, (32, 32)), cv2.COLOR_BGR2GRAY)
+                    samples.append(gray.astype(np.float32))
+    finally:
+        cap.release()
+    if len(samples) < 4:
+        return True, ""
+    diffs = [float(np.abs(a - b).mean()) for a, b in zip(samples, samples[1:])]
+    mean_motion = sum(diffs) / len(diffs)
+    if mean_motion < 1.5:
+        return False, f"static/frozen gameplay scene (motion {mean_motion:.2f})"
+    return True, ""
+
+
 def validate_gameplay_segment(
     video_path: Path, allow_facecam: bool = False
 ) -> Tuple[bool, str, Optional[Tuple[int, int, int, int]]]:
-    """Rejects trailers (ultrawide letterbox), black openings, and streamer webcams."""
+    """Rejects trailers (ultrawide letterbox), black openings, static frames, and streamer webcams."""
     video_path = Path(video_path)
     src_w, src_h, dur = render.probe(video_path)
     if dur < 3.5:
@@ -793,6 +977,11 @@ def validate_gameplay_segment(
         if overlaps_square and not allow_facecam:
             return False, f"streamer webcam overlaps 1:1 crop at x={cx}..{cx+cw} (viceprint needs clean gameplay)", None
 
+    if not allow_facecam:
+        has_overlay, overlay_reason = _detect_corner_overlay_in_square(video_path, (ax, ay, aw, ah))
+        if has_overlay:
+            return False, overlay_reason, None
+
     black, peak = _opens_on_black(video_path)
     if black:
         return False, f"opens on a black frame (peak luma {peak:.0f})", None
@@ -800,6 +989,10 @@ def validate_gameplay_segment(
     dark, dark_reason = _clip_dark_or_blank(video_path, (ax, ay, aw, ah))
     if dark:
         return False, dark_reason, None
+
+    has_motion, motion_reason = _check_motion_quality(video_path, (ax, ay, aw, ah))
+    if not has_motion:
+        return False, motion_reason, None
 
     return True, "ok", (ax, ay, aw, ah)
 
@@ -980,29 +1173,29 @@ def mix_viceprint_audio(
 
     if has_bgm and has_game:
         af = (
-            f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35,asplit=3[narr_sc1][narr_sc2][narr_mix];"
-            "[2:a]aresample=48000,volume=0.14[bgm_raw];"
-            "[bgm_raw][narr_sc1]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250[bgm_duck];"
-            "[0:a]aresample=48000,volume=0.13[game_raw];"
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,{STUDIO_MIC_AF},volume=1.35,asplit=3[narr_sc1][narr_sc2][narr_mix];"
+            "[2:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.18[bgm_raw];"
+            "[bgm_raw][narr_sc1]sidechaincompress=threshold=0.05:ratio=6:attack=15:release=220[bgm_duck];"
+            "[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.13[game_raw];"
             "[game_raw][narr_sc2]sidechaincompress=threshold=0.05:ratio=5:attack=20:release=250[game_duck];"
             "[narr_mix][bgm_duck][game_duck]amix=inputs=3:duration=first:normalize=0[aout]"
         )
     elif has_bgm:
         af = (
-            f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35,asplit=2[narr_sc][narr_mix];"
-            "[2:a]aresample=48000,volume=0.15[bgm_raw];"
-            "[bgm_raw][narr_sc]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250[bgm_duck];"
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,{STUDIO_MIC_AF},volume=1.35,asplit=2[narr_sc][narr_mix];"
+            "[2:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.18[bgm_raw];"
+            "[bgm_raw][narr_sc]sidechaincompress=threshold=0.05:ratio=6:attack=15:release=220[bgm_duck];"
             "[narr_mix][bgm_duck]amix=inputs=2:duration=first:normalize=0[aout]"
         )
     elif has_game:
         af = (
-            f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35,asplit=2[narr_sc][narr_mix];"
-            "[0:a]aresample=48000,volume=0.15[game_raw];"
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,{STUDIO_MIC_AF},volume=1.35,asplit=2[narr_sc][narr_mix];"
+            "[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.15[game_raw];"
             "[game_raw][narr_sc]sidechaincompress=threshold=0.05:ratio=5:attack=20:release=250[game_duck];"
             "[narr_mix][game_duck]amix=inputs=2:duration=first:normalize=0[aout]"
         )
     else:
-        af = f"[1:a]aresample=48000,{STUDIO_MIC_AF},volume=1.35[aout]"
+        af = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,{STUDIO_MIC_AF},volume=1.35[aout]"
 
     subprocess.run([
         "ffmpeg", "-y", "-loglevel", "error", *inputs,

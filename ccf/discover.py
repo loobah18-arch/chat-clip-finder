@@ -20,6 +20,13 @@ GTA6_RE = re.compile(r"\b(gta\s?(6|vi)|gta6|grand\s+theft\s+auto\s+(6|vi))\b", r
 OTHER_GTA_RE = re.compile(r"\b(gta\s?(5|v|iv|4|3|iii|online|rp|sa)|gta5|gtav|grand\s+theft\s+auto\s+(5|v|iv)|"
                           r"san\s+andreas|vice\s+city\s+stories|liberty\s+city|red\s+dead|rdr\s?2|roleplay|\w+rp)\b", re.I)
 OTHER_GAME_RE = re.compile(r"\b(playing\s+(?!gta|grand|the\s+new\s+gta)\w|granny\b|naraka\b|bladepoint\b|fortnite\b|minecraft\b|valorant\b)\b", re.I)
+NON_ENGLISH_SCRIPT_RE = re.compile(r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")
+NON_ENGLISH_TITLE_RE = re.compile(
+    r"\b(hindi\s+dubbed|hindi\s+gameplay|espa[nñ]ol|en\s+vivo|en\s+directo|directo|jugando|"
+    r"fran[cç]ais|portugu[eê]s|ao\s+vivo|deutsch|italiano|t[uü]rk[cç]e|turkce|polski|"
+    r"subtitulado|dublado|cap[ií]tulo\s*\d+|gta\s*(?:6|vi)\s+en\s+(?:\d+|directo|vivo|espa[nñ]ol))\b",
+    re.I,
+)
 NOT_GAMEPLAY_RE = re.compile(
     r"(#shorts\b|#shortslive\b|#shortsfeed\b|\b(?:news|leak(s|ed)?|trailer|countdown|count\s?down|everything\s+we\s+know|explained|theory|theories|"
     r"predictions?|review(s|ed)?|price|pre-?order|reaction\s+to\s+(the\s+)?trailer|why\s+gta|"
@@ -64,16 +71,33 @@ def is_game_gameplay(title, game_name):
     return not NOT_GAMEPLAY_RE.search(t)
 
 
-def is_gta6_gameplay(title, game="gta6"):
+def is_english_candidate(title, language=""):
+    """Rejects explicitly non-English Twitch VODs and non-English stream titles."""
+    lang = (language or "").strip().lower()
+    if lang and not lang.startswith("en"):
+        return False
+    t = title or ""
+    if NON_ENGLISH_SCRIPT_RE.search(t) or NON_ENGLISH_TITLE_RE.search(t):
+        return False
+    return True
+
+
+def is_gta6_gameplay(title, game="gta6", category_gta6=False):
     if game != "gta6":
         return is_game_gameplay(title, game)
     t = title or ""
-    if not GTA6_RE.search(t):
+    if not is_english_candidate(t):
+        return False
+    if not category_gta6 and not GTA6_RE.search(t):
         return False
     if OTHER_GTA_RE.search(t):
         return False
     if NOT_GAMEPLAY_RE.search(t) or OTHER_GAME_RE.search(t):
         return False
+    if category_gta6:
+        if re.search(r"\b(react(s|ing|ion)?|just\s+chatting|podcast|irl|tier\s?list|waiting\s+room)\b", t, re.I):
+            return False
+        return True
     return bool(GAMEPLAY_HINT_RE.search(t))
 
 
@@ -171,6 +195,7 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                     "channel": v.get("user_name", ""), "views": int(v.get("view_count") or 0),
                     "duration": float(dur), "live_status": "was_live", "platform": "twitch",
                     "origin": "twitch", "gameplay_hint": True, "category_gta6": True,
+                    "language": (v.get("language") or "").lower(),
                     "followed": v.get("user_login", "").lower() in {l.lower() for l in logins}})
     return out
 
@@ -211,7 +236,9 @@ def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cook
             skip("still live"); continue  # chat replay + seeking only work once the stream has ended
         if c["duration"] and c["duration"] < min_minutes * 60:
             skip("too short"); continue  # Shorts and short edits: nothing left to clip
-        if not is_gta6_gameplay(c["title"], game):
+        if not is_english_candidate(c.get("title", ""), c.get("language", "")):
+            skip("non-english"); continue
+        if not is_gta6_gameplay(c["title"], game, category_gta6=bool(c.get("category_gta6"))):
             skip("not gameplay of this game"); continue
         # some regions/runners get no view count from search: the search is already sorted by views
         if c.get("views_known", True) and c["views"] < min_views and not c.get("followed"):

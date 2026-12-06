@@ -898,8 +898,7 @@ def _detect_corner_overlay_in_square(
     need = int(0.75 * len(frames_full))
     px = (dx > 18).sum(axis=0) >= need
     py = (dy > 18).sum(axis=0) >= need
-    persist = px | py
-    H, W = persist.shape  # 52 x 94
+    H, W = px.shape  # 52 x 94
 
     # Map centered 1:1 square onto the 94-wide grid
     fw = min(aw, ah)
@@ -908,30 +907,36 @@ def _detect_corner_overlay_in_square(
     sq_c0 = int(round(sq_left_frac * W))
     sq_c1 = int(round(sq_right_frac * W))
 
-    # Corner bands in full 16:9 frame (outer 36% width x outer 44% height)
+    # Corner bands in full 16:9 frame (outer 36% width x outer 48% height)
     cw_band = int(round(W * 0.36))
-    ch_band = int(round(H * 0.44))
-    centre = float(persist[H // 4:3 * H // 4, W // 3:2 * W // 3].mean())
+    ch_band = int(round(H * 0.48))
 
     corners = [
-        ("top-left", 0, ch_band, 0, cw_band),
-        ("top-right", 0, ch_band, W - cw_band, W),
-        ("bottom-left", H - ch_band, H, 0, cw_band),
-        ("bottom-right", H - ch_band, H, W - cw_band, W),
+        ("top-left", 0, ch_band, 0, cw_band, True),
+        ("top-right", 0, ch_band, W - cw_band, W, False),
+        ("bottom-left", H - ch_band, H, 0, cw_band, True),
+        ("bottom-right", H - ch_band, H, W - cw_band, W, False),
     ]
-    for name, r0, r1, c0, c1 in corners:
+    for name, r0, r1, c0, c1, is_left in corners:
         sq_slice_c0 = max(c0, sq_c0)
         sq_slice_c1 = min(c1, sq_c1)
         if sq_slice_c1 <= sq_slice_c0:
             continue
-        sub_px_in_sq = px[r0:r1, sq_slice_c0:sq_slice_c1]
-        sub_py = py[r0:r1, c0:c1]
-        best_col_val = float(sub_px_in_sq.mean(axis=0).max())
-        best_row_val = float(sub_py.mean(axis=1).max())
-        if best_col_val >= 0.40 and (best_row_val >= 0.25 or centre < 0.08):
-            return True, f"persistent corner webcam/overlay box overlapping 1:1 crop ({name})"
-        sq_box = persist[r0:r1, sq_slice_c0:sq_slice_c1]
-        if float(sq_box.mean()) >= 0.08 and float(sq_box.mean()) > 3.0 * max(centre, 0.01):
+        outer_c0, outer_c1 = (2, sq_c0) if is_left else (sq_c1, W - 2)
+        if outer_c1 <= outer_c0:
+            continue
+        # Require a continuous vertical overlay border inside the 1:1 crop AND a matching
+        # horizontal edge extending continuously from that inner column across the outer 16:9 wing.
+        col_fracs = px[r0:r1, sq_slice_c0:sq_slice_c1].mean(axis=0)
+        best_c_rel = int(np.argmax(col_fracs))
+        best_col_val = float(col_fracs[best_c_rel])
+        if best_col_val < 0.35:
+            continue
+        c_edge = sq_slice_c0 + best_c_rel
+        outer_row_fracs = py[r0:r1, outer_c0:outer_c1].mean(axis=1)
+        b0, b1 = (sq_slice_c0, c_edge + 1) if is_left else (c_edge, sq_slice_c1)
+        bridge_row_fracs = py[r0:r1, b0:b1].mean(axis=1)
+        if float(np.minimum(outer_row_fracs, bridge_row_fracs).max()) >= 0.45:
             return True, f"persistent corner webcam/overlay box overlapping 1:1 crop ({name})"
     return False, ""
 

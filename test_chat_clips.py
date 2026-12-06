@@ -745,6 +745,26 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertTrue(found, f"Expected corner overlay detection, got: {reason}")
             self.assertIn("bottom-right", reason)
 
+            # Negative controls: HUD minimap strictly outside 1:1, top-left text HUD inside 1:1,
+            # and full-width letterbox bars must NOT falsely reject clean gameplay.
+            for label in ("minimap_outside", "hud_text_inside", "letterbox"):
+                clean_frames = []
+                for k in range(10):
+                    rng = np.random.default_rng(300 + k)
+                    f = rng.integers(30, 180, size=(720, 1280, 3), dtype=np.uint8)
+                    if label == "minimap_outside":
+                        f[530:700, 20:230] = (200, 200, 200)
+                    elif label == "hud_text_inside":
+                        f[25:70, 290:430] = (240, 240, 240)
+                        f[25:180, 300:310] = (240, 240, 240)
+                    elif label == "letterbox":
+                        f[0:70, :] = (0, 0, 0)
+                        f[650:720, :] = (0, 0, 0)
+                    clean_frames.append(f)
+                with patch("cv2.VideoCapture", return_value=FakeCap(clean_frames)):
+                    bad, why = viceprint._detect_corner_overlay_in_square(vid, (0, 0, 1280, 720))
+                self.assertFalse(bad, f"{label} should not trigger corner rejection, got: {why}")
+
 
 if __name__ == "__main__":
     unittest.main()

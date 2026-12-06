@@ -92,19 +92,19 @@ def _uploaded_source_ids(records: List[Dict[str, Any]]) -> set:
 
 
 def _is_dense_guide_speech(words: List[Dict[str, Any]], raw_dur: float) -> bool:
-    """True only when audio has continuous guide/secret narration (>=115 WPM, no big silent gaps)."""
-    min_words = max(95, int(max(10.0, float(raw_dur)) * 1.9))
+    """True when creator speaks clearly and steadily over the segment (~55+ WPM, natural pauses <=6.5s)."""
+    min_words = max(42, int(max(10.0, float(raw_dur)) * 0.92))
     if len(words) < min_words:
         return False
-    if float(words[0].get("s", 99.0)) > 3.5:
+    if float(words[0].get("s", 99.0)) > 6.5:
         return False
     prev_end = float(words[0].get("e", 0.0))
     for w in words[1:]:
         s = float(w.get("s", prev_end))
-        if s - prev_end > 4.5:
+        if s - prev_end > 6.5:
             return False
         prev_end = max(prev_end, float(w.get("e", s)))
-    if float(raw_dur) - prev_end > 6.0:
+    if float(raw_dur) - prev_end > 8.0:
         return False
     return True
 
@@ -119,15 +119,17 @@ def produce_viceprint_short(
     list_only: bool = False,
     tdl: str = "TwitchDownloaderCLI",
 ) -> List[Dict[str, Any]]:
-    """Discovers fresh GTA 6 secret/gameplay footage and renders an unbranded Viceprint Short."""
+    """Discovers game Easter eggs & secrets and renders unbranded Viceprint Shorts with synced visuals."""
     from ccf import gamecheck, render, viceprint
 
     out_dir.mkdir(parents=True, exist_ok=True)
     records = _load_upload_history()
     seen_ids = {k for k, v in state.items() if isinstance(v, dict) and v.get("ok", False)} | _uploaded_source_ids(records)
-    print("🔎 Searching for fresh GTA 6 secrets, tips & gameplay footage for Viceprint mode...", flush=True)
+    print("🔎 Searching for game Easter eggs & hidden secrets for Viceprint mode...", flush=True)
+    extra_q = topic_id.replace("_", " ").strip() if topic_id else None
     candidates = viceprint.discover_viceprint_candidates(
-        count=20, seen_ids=seen_ids, cookies=cookies, proxy=proxy
+        count=20, seen_ids=seen_ids, cookies=cookies, proxy=proxy,
+        extra_query=extra_q, history_records=records,
     )
     if not candidates:
         print("   ! No fresh Viceprint candidates found after filtering.", flush=True)
@@ -141,10 +143,10 @@ def produce_viceprint_short(
     if list_only:
         return []
 
-    yt_bot_blocked = False
+    yt_fail_streak = 0
     for idx, cand in enumerate(candidates, 1):
-        if yt_bot_blocked and cand.get("platform") == "youtube":
-            print(f"   ⏩ Skipping {cand['id']} (YouTube datacenter bot-block active for this runner IP)", flush=True)
+        if yt_fail_streak >= 4 and cand.get("platform") == "youtube":
+            print(f"   ⏩ Skipping {cand['id']} (repeated YouTube bot-blocks on runner IP)", flush=True)
             continue
 
         cand_dir = out_dir / f"cand_{idx:02d}_{cand['id'].replace(':', '_')}"
@@ -154,22 +156,32 @@ def produce_viceprint_short(
 
         try:
             is_twitch = cand.get("platform") == "twitch"
+            expected_game = cand.get("game") or (
+                (viceprint.detect_game(cand.get("title", "")) or {}).get("key", "gta6")
+            )
+            game_profile = viceprint.detect_game(cand.get("title", ""), preferred_key=expected_game)
+            game_hashtag = game_profile["hashtag"] if game_profile else "#Gaming"
             out_short = out_dir / f"viceprint_{cand['id'].replace(':', '_')}.mp4"
             use_path_a = False
             burst_clips: List[Path] = []
             words: List[Dict[str, Any]] = []
             raw_dur = 0.0
+            egg_plan: Dict[str, Any] = {"chapter_title": "", "window_cues": [], "source": "twitch"}
 
-            if not is_twitch and not topic_id:
-                start_s, end_s = viceprint.pick_best_segment(
-                    cand["url"], cand.get("duration", 0), cand_dir, target_len=54.0, cookies=cookies, proxy=proxy
+            if not is_twitch:
+                egg_plan = viceprint.plan_easter_egg_window(
+                    cand["url"], cand.get("duration", 0), cand_dir,
+                    title=cand.get("title", ""), target_len=52.0, cookies=cookies, proxy=proxy
                 )
+                start_s, end_s = egg_plan["start_s"], egg_plan["end_s"]
+                ch_note = f" ({egg_plan['chapter_title']})" if egg_plan.get("chapter_title") else ""
+                print(f"   🎯 Locked {egg_plan['source']} window {start_s:.1f}s -> {end_s:.1f}s{ch_note}", flush=True)
                 print(f"   Downloading segment {start_s:.1f}s -> {end_s:.1f}s via cascading HD tiers...", flush=True)
                 downloaded = sources.download_section(cand["url"], start_s, end_s, piece, cookies=cookies, proxy=proxy, tdl=tdl)
                 ok_seg, reason, _ = viceprint.validate_gameplay_segment(downloaded)
                 if not ok_seg:
                     raise RuntimeError(f"Segment rejected: {reason}")
-                ok_game, game_reason = gamecheck.verify_clip(downloaded)
+                ok_game, game_reason = gamecheck.verify_clip(downloaded, expected_game=expected_game)
                 if not ok_game:
                     raise RuntimeError(f"Segment rejected: {game_reason}")
                 _, _, raw_dur = render.probe(downloaded)
@@ -178,14 +190,10 @@ def produce_viceprint_short(
                 use_path_a = _is_dense_guide_speech(words, raw_dur)
                 burst_clips = [downloaded]
             else:
-                if is_twitch:
-                    windows = viceprint.pick_twitch_peak_segments(
-                        cand["url"], cand.get("duration", 0), cand_dir, tdl=tdl, n_segments=8, seg_len=16.0
-                    )
-                    print(f"   Sampling {len(windows)} Twitch peak gameplay windows...", flush=True)
-                else:
-                    windows = viceprint.pick_best_segments(cand.get("duration", 0), n_segments=8, seg_len=16.0)
-                    print(f"   Sampling {len(windows)} spread gameplay windows (skipping intros & react trailers)...", flush=True)
+                windows = viceprint.pick_twitch_peak_segments(
+                    cand["url"], cand.get("duration", 0), cand_dir, tdl=tdl, n_segments=8, seg_len=16.0
+                )
+                print(f"   Sampling {len(windows)} Twitch peak gameplay windows...", flush=True)
                 cam_rejects = 0
                 for b_i, (start_s, end_s) in enumerate(windows):
                     if len(burst_clips) >= 4:
@@ -205,7 +213,7 @@ def produce_viceprint_short(
                                 burst_clips.clear()
                                 raise RuntimeError("Persistent streamer webcam/overlay detected across multiple bursts; skipping VOD for clean Viceprint gameplay")
                         continue
-                    ok_game, game_reason = gamecheck.verify_clip(dl_path)
+                    ok_game, game_reason = gamecheck.verify_clip(dl_path, expected_game=expected_game)
                     if not ok_game:
                         print(f"   ⚠️ Rejecting burst {b_i + 1}: {game_reason}", flush=True)
                         dl_path.unlink(missing_ok=True)
@@ -213,7 +221,7 @@ def produce_viceprint_short(
                     burst_clips.append(dl_path)
 
                 if not burst_clips:
-                    raise RuntimeError("No valid GTA 6 gameplay bursts passed validation")
+                    raise RuntimeError("No valid gameplay bursts passed validation")
                 if len(windows) > 1 and len(burst_clips) < 2:
                     for prev_clip in burst_clips:
                         prev_clip.unlink(missing_ok=True)
@@ -231,40 +239,57 @@ def produce_viceprint_short(
                     raw_dur = 0.0
 
             if use_path_a:
-                # Path A: Verified YouTube GTA 6 spoken guide with dense continuous commentary
-                dur = captions.snap_speech_boundaries(words, min(raw_dur, 57.0), min_duration=38.0)
-                print(f"   [Path A] Dense YouTube guide verified ({len(words)} words); rendering {dur:.1f}s...", flush=True)
+                # Path A: Creator's own voice explaining that exact Easter egg on screen
+                dur = captions.snap_speech_boundaries(words, min(raw_dur, 57.0), min_duration=26.0)
+                focus_title = egg_plan.get("chapter_title") or cand["title"]
+                print(f"   [Path A] Keeping synced creator voice ({len(words)} words) for '{focus_title}'; rendering {dur:.1f}s...", flush=True)
                 render.render(
                     burst_clips[0], out_short, layout="viceprint", words=words,
                     hook="", credit="", progress_bar=True, require_cam=False,
                     duration=dur, caption_style="viceprint"
                 )
-                title = viceprint._clean_viceprint_title(cand["title"])
-                desc = f"{title}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts #GTA6 #Gaming"
-                tags = viceprint.build_viceprint_tags(title)
+                title = viceprint._clean_viceprint_title(focus_title, game_key=expected_game)
+                desc = f"{title}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts {game_hashtag} #EasterEggs #Gaming"
+                tags = viceprint.build_viceprint_tags(title, game_key=expected_game)
                 wc = len(words)
             else:
-                # Path B: Multi-scene jumpcuts + grounded narration matched to the actual footage
-                grounded = (
-                    viceprint.pick_topic(records, preferred_id=topic_id)
-                    if topic_id
-                    else viceprint.build_grounded_narration(
-                        cand.get("title", ""),
-                        cand.get("channel", ""),
-                        words,
-                        len(burst_clips),
-                        is_muted=is_twitch,
-                        history_records=records,
-                    )
+                # Path B: Studio AI voice strictly grounded in THIS chapter + transcript (no fabricated topics)
+                if not viceprint.has_grounded_egg_context(
+                    egg_plan.get("chapter_title", ""),
+                    egg_plan.get("window_cues"),
+                    words,
+                    cand.get("title", ""),
+                ):
+                    raise RuntimeError("No chapter title or transcript context matching this clip; skipping to keep narration synced to visuals")
+                budget_sec = max(24.0, min(46.0, raw_dur - 1.5)) if (len(burst_clips) == 1 and raw_dur > 0) else 42.0
+                max_words = max(35, int(budget_sec * 2.2))
+                grounded = viceprint.build_grounded_narration(
+                    cand.get("title", ""),
+                    cand.get("channel", ""),
+                    words,
+                    len(burst_clips),
+                    is_muted=is_twitch,
+                    history_records=records,
+                    chapter_title=egg_plan.get("chapter_title", ""),
+                    window_cues=egg_plan.get("window_cues"),
+                    game_key=expected_game,
+                    max_words=max_words,
                 )
-                print(f"   [Path B] Applying grounded Viceprint narration & jump-cuts for: '{grounded['title']}'", flush=True)
+                print(f"   [Path B] Applying synced Viceprint narration for: '{grounded['title']}'", flush=True)
                 narration_mp3 = cand_dir / "narration.mp3"
                 n_words, dur = viceprint.synthesize_narration(grounded["script"], narration_mp3)
                 jumpcut_vid = cand_dir / "jumpcut.mp4"
-                keep_game_aud = not is_twitch  # mute Twitch voice chat/mic; only mix clean non-vocal YT game SFX
+                keep_game_aud = not is_twitch  # mute Twitch chat/mic; keep clean game SFX when non-vocal
+                cut_len = 0.0 if len(burst_clips) == 1 else 3.2
                 viceprint.build_viceprint_jumpcuts(
-                    burst_clips, dur + 0.5, jumpcut_vid, cut_sec=3.2, keep_audio=keep_game_aud
+                    burst_clips, dur + 0.5, jumpcut_vid, cut_sec=cut_len, keep_audio=keep_game_aud
                 )
+                try:
+                    _, _, jc_dur = render.probe(jumpcut_vid)
+                    if jc_dur > 1.0:
+                        dur = min(dur, jc_dur)
+                except Exception:
+                    pass
 
                 mixed_input = cand_dir / "mixed_input.mp4"
                 viceprint.mix_viceprint_audio(
@@ -276,7 +301,7 @@ def produce_viceprint_short(
                     duration=dur, caption_style="viceprint"
                 )
                 title = grounded["title"]
-                desc = f"{grounded['script']}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts #GTA6 #Gaming"
+                desc = f"{grounded['script']}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts {game_hashtag} #EasterEggs #Gaming"
                 tags = grounded["tags"]
                 wc = len(n_words)
 
@@ -294,9 +319,12 @@ def produce_viceprint_short(
             return [post]
         except Exception as exc:
             err_str = str(exc)
-            if "Sign in to confirm you" in err_str or "confirm you're not a bot" in err_str:
-                yt_bot_blocked = True
-                print("   🛡️ Detected YouTube bot block on runner IP; fast-forwarding past YouTube to Twitch gameplay...", flush=True)
+            if cand.get("platform") == "youtube" and (
+                "Sign in to confirm you" in err_str or "confirm you're not a bot" in err_str
+            ):
+                yt_fail_streak += 1
+                if yt_fail_streak >= 4:
+                    print("   🛡️ Repeated YouTube bot-blocks on runner IP; skipping remaining YouTube candidates...", flush=True)
             print(f"   ! Candidate failed ({exc}); trying next candidate...", flush=True)
             state[cand["id"]] = {"title": cand["title"], "url": cand["url"], "at": int(time.time()), "ok": False}
             save_state(state)

@@ -224,7 +224,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fontconfig fonts-montserrat fonts-noto-color-emoji tesseract-ocr
           sudo fc-cache -f 2>/dev/null || true
-          pip install -U yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
+          pip install -U --pre yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
           pip install -r requirements.txt
 
       - name: Cache Whisper model
@@ -286,6 +286,7 @@ jobs:
           YOUTUBE_PROXY: ${{ secrets.YOUTUBE_PROXY }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YT_PO_TOKEN: ${{ steps.pot_gen.outputs.po_token }}
           YT_VISITOR_DATA: ${{ steps.pot_gen.outputs.visitor_data }}
         run: |

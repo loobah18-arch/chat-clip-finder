@@ -1,25 +1,28 @@
-"""Viceprint Formula Engine (Unbranded).
+"""Viceprint Easter Egg & Secrets Formula Engine (Unbranded).
 
-Implements the high-retention @viceprintgta-style vertical Shorts formula:
+Implements unbranded vertical 9:16 Shorts focused on Easter eggs and hidden secrets
+across popular open-world & story games, keeping visuals and narration tightly synced:
 1. Visuals: Borderless 1:1 Square (1080x1080) centered in vertical 9:16 (1080x1920) over rich blurred fill.
 2. Subtitles: High-contrast 1-2 word popping kinetic captions in Montserrat Black uppercase.
-3. Unbranded: Zero channel watermarks, zero handle badges, zero corner stage clutter.
-4. Discovery + Adaptation: Discovers fresh GTA 6 secret/trick/easter-egg/gameplay videos from
-   YouTube and verified GTA 6 Twitch playthroughs (strictly rejecting non-GTA6, trailers, and
-   react/talking-head segments), extracts multi-scene gameplay bursts, strips letterbox bars,
-   and layers fast ~180 WPM voiceover + ducked BGM over dynamic 3.2s jump-cuts.
+3. Unbranded: Zero channel watermarks, zero handle badges, zero centered talking-head webcams.
+4. Sync-First Audio & Visuals:
+   - Locks onto ONE cohesive Easter-egg chapter / VTT transcript reveal / heatmap window before download.
+   - Keeps original creator voice whenever they clearly explain that exact secret on screen (Path A).
+   - Uses studio AI narration grounded strictly in that exact chapter + transcript when clip is muted/sparse (Path B).
 """
 
 import asyncio
 import difflib
+import json
 import os
 import re
 import statistics
 import subprocess
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import captions, discover, facecam, render
+from . import captions, discover, facecam, render, sources
 
 DEFAULT_BGM_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "viceprint_bgm.mp3"
 DEFAULT_VOICE = os.environ.get("VICEPRINT_VOICE", "en-US-AndrewMultilingualNeural")
@@ -59,8 +62,111 @@ _PROFANITY_RE = re.compile(
 )
 
 
-def _clean_speakable_title(raw_title: str, channel_name: str = "") -> str:
-    """Strips hashtags, bot commands, VOD tags, and brackets so titles sound natural when spoken."""
+VICEPRINT_GAMES: List[Dict[str, Any]] = [
+    {
+        "key": "gta5",
+        "label": "GTA 5",
+        "hashtag": "#GTA5",
+        "twitch_category": "Grand Theft Auto V",
+        "title_re": re.compile(r"\b(gta\s*(?:5|v)|gta5|gtav|grand\s+theft\s+auto\s*(?:5|v|online)|los\s+santos|mount\s+chiliad)\b", re.I),
+        "queries": ["gta 5 easter eggs and secrets", "gta 5 hidden details you missed"],
+        "tags": ["gta 5", "gta 5 easter eggs", "gta 5 secrets", "grand theft auto 5", "rockstar games"],
+    },
+    {
+        "key": "rdr2",
+        "label": "Red Dead Redemption 2",
+        "hashtag": "#RedDeadRedemption2",
+        "twitch_category": "Red Dead Redemption 2",
+        "title_re": re.compile(r"\b(red\s+dead(?:\s+redemption)?(?:\s*2)?|rdr\s?2|arthur\s+morgan|saint\s+denis)\b", re.I),
+        "queries": ["red dead redemption 2 easter eggs and secrets", "rdr2 hidden details you missed"],
+        "tags": ["red dead redemption 2", "rdr2", "rdr2 easter eggs", "rdr2 secrets", "rockstar games"],
+    },
+    {
+        "key": "cyberpunk2077",
+        "label": "Cyberpunk 2077",
+        "hashtag": "#Cyberpunk2077",
+        "twitch_category": "Cyberpunk 2077",
+        "title_re": re.compile(r"\b(cyberpunk(?:\s*2077)?|night\s+city|phantom\s+liberty|dogtown)\b", re.I),
+        "queries": ["cyberpunk 2077 easter eggs and secrets", "cyberpunk 2077 hidden details you missed"],
+        "tags": ["cyberpunk 2077", "cyberpunk 2077 easter eggs", "cyberpunk 2077 secrets", "night city"],
+    },
+    {
+        "key": "eldenring",
+        "label": "Elden Ring",
+        "hashtag": "#EldenRing",
+        "twitch_category": "Elden Ring",
+        "title_re": re.compile(r"\b(elden\s+ring|shadow\s+of\s+the\s+erdtree|lands\s+between)\b", re.I),
+        "queries": ["elden ring hidden secrets easter eggs", "elden ring secrets you missed"],
+        "tags": ["elden ring", "elden ring secrets", "elden ring easter eggs", "elden ring lore"],
+    },
+    {
+        "key": "skyrim",
+        "label": "Skyrim",
+        "hashtag": "#Skyrim",
+        "twitch_category": "The Elder Scrolls V: Skyrim",
+        "title_re": re.compile(r"\b(skyrim|elder\s+scrolls\s*(?:5|v)|dragonborn)\b", re.I),
+        "queries": ["skyrim hidden secrets easter eggs", "skyrim details you missed"],
+        "tags": ["skyrim", "skyrim secrets", "skyrim easter eggs", "elder scrolls"],
+    },
+    {
+        "key": "spiderman",
+        "label": "Spider-Man",
+        "hashtag": "#SpiderMan",
+        "twitch_category": "Marvel's Spider-Man 2",
+        "title_re": re.compile(r"\b(spider[-\s]?man(?:\s*2|\s*miles)?|insomniac\s+spider[-\s]?man)\b", re.I),
+        "queries": ["spider man 2 easter eggs and secrets", "spider man hidden secrets details"],
+        "tags": ["spider-man", "spider man 2", "spider man easter eggs", "spider man secrets"],
+    },
+    {
+        "key": "gta6",
+        "label": "GTA 6",
+        "hashtag": "#GTA6",
+        "twitch_category": "Grand Theft Auto VI",
+        "title_re": re.compile(r"\b(gta\s*(?:6|vi)|gta6|grand\s+theft\s+auto\s+(?:6|vi)|vice\s+city|leonida)\b", re.I),
+        "queries": ["gta 6 hidden details easter eggs", "gta 6 secrets gameplay"],
+        "tags": ["gta 6", "gta 6 secrets", "gta 6 easter eggs", "grand theft auto vi", "vice city"],
+    },
+]
+
+_GAME_BY_KEY = {g["key"]: g for g in VICEPRINT_GAMES}
+
+EASTER_EGG_SIGNAL_RE = re.compile(
+    r"\b(easter\s*eggs?|secrets?|hidden|myster(?:y|ies)|details?|creepy|scary|disturbing|"
+    r"myth(?:busters)?|clue|undiscovered|missed|weird|rare\s+(?:encounter|event|location))\b",
+    re.I,
+)
+
+_FILLER_CHAPTER_RE = re.compile(
+    r"\b(intro(?:duction)?|outro|subscribe|sponsor(?:ed)?|ad\s+read|giveaway|recap|"
+    r"credits|end\s+screen|table\s+of\s+contents|patreon|merch|discord|thanks\s+for\s+watching)\b",
+    re.I,
+)
+
+_LISTICLE_TITLE_RE = re.compile(
+    r"\b(?:\d+|top\s+\d+|all|every)\s+(?:insane\s+|creepy\s+|secret\s+|hidden\s+|crazy\s+)?"
+    r"(?:easter\s*eggs?|secrets?|hidden\s+details?|details?|things|myths)\b",
+    re.I,
+)
+
+
+def detect_game(title: str = "", description: str = "", preferred_key: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Matches a video title/description to its target open-world/story game profile."""
+    if preferred_key and preferred_key in _GAME_BY_KEY:
+        return _GAME_BY_KEY[preferred_key]
+    for text in (title or "", description or ""):
+        matches: List[Tuple[int, Dict[str, Any]]] = []
+        for g in VICEPRINT_GAMES:
+            m = g["title_re"].search(text)
+            if m:
+                matches.append((m.start(), g))
+        if matches:
+            matches.sort(key=lambda pair: pair[0])
+            return matches[0][1]
+    return None
+
+
+def _clean_speakable_title(raw_title: str, channel_name: str = "", game_label: str = "") -> str:
+    """Strips hashtags, numbering prefixes, bot commands, VOD tags, and dates so titles sound natural."""
     t = str(raw_title or "")
     t = re.sub(r"#\w+", "", t)
     t = re.sub(r"\bon\s+the\s+!\w+(\s+channel)?\b", "", t, flags=re.I)
@@ -77,6 +183,7 @@ def _clean_speakable_title(raw_title: str, channel_name: str = "") -> str:
     )
     t = re.sub(r"\b(?:unmuted\s+vod|live\s+vod|full\s+vod)\b", "", t, flags=re.I)
     t = re.sub(r"\ben\s+20\d{2}\b", "", t, flags=re.I)
+    t = re.sub(r"^(?:#?\d{1,2}[.):\-–—\s]+)", "", t)
     t = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", t)
     t = re.sub(r"[!?]{2,}", "", t)
     t = re.sub(r"\s*[-–—:|]+\s*$", "", t)
@@ -84,163 +191,229 @@ def _clean_speakable_title(raw_title: str, channel_name: str = "") -> str:
     t = re.sub(r"\s+", " ", t).strip()
     if channel_name:
         t = re.sub(rf"\bfrom\s+{re.escape(channel_name)}\b", "", t, flags=re.I).strip()
-    if len(t) < 8 or t.lower() in {
-        "gta 6", "gta vi", "grand theft auto vi", "grand theft auto 6",
-        "gta 6 stream", "gta vi stream", "gta 6 live", "gta vi live",
+    fallback_game = game_label or "Gaming"
+    if len(t) < 6 or t.lower() in {
+        "gta 6", "gta vi", "grand theft auto vi", "grand theft auto 6", "gta 6 stream", "gta vi stream",
+        "gta 5", "gta v", "grand theft auto v", "grand theft auto 5", "grand theft auto",
+        "rdr2", "red dead redemption 2", "cyberpunk 2077", "elden ring", "skyrim",
+        "spider-man", "spiderman", "spider-man 2",
     }:
-        return "GTA 6 Gameplay Highlights"
+        return f"{fallback_game} Hidden Secret"
     return t
 
 
-def _clean_spoken_snippet(transcript_words: Optional[Sequence[Dict[str, Any]]]) -> str:
-    """Extracts a clean, profanity-free, coherent snippet when available, else empty string."""
-    raw_tokens = [
-        str(w.get("w") or w.get("word") or "").strip()
-        for w in (transcript_words or [])
-        if str(w.get("w") or w.get("word") or "").strip()
-    ]
-    if len(raw_tokens) < 8:
+def _clean_spoken_snippet(
+    transcript_words: Optional[Sequence[Dict[str, Any]]] = None,
+    cue_texts: Optional[Sequence[str]] = None,
+    max_words: int = 75,
+) -> str:
+    """Extracts clean, profanity-free, deduplicated spoken text matching the visual slice."""
+    tokens: List[str] = []
+    if cue_texts:
+        for line in cue_texts:
+            tokens.extend(str(line or "").split())
+    elif transcript_words:
+        tokens = [
+            str(w.get("w") or w.get("word") or "").strip()
+            for w in transcript_words
+            if str(w.get("w") or w.get("word") or "").strip()
+        ]
+    if len(tokens) < 6:
         return ""
-    snippet = " ".join(raw_tokens[:12])
+    snippet = re.sub(r"\s+", " ", " ".join(tokens[:max_words])).strip()
     if _PROFANITY_RE.search(snippet):
         return ""
-    alpha_tokens = [t for t in raw_tokens[:12] if re.search(r"[A-Za-z]{2,}", t)]
+    alpha_tokens = [t for t in tokens[:max_words] if re.search(r"[A-Za-z]{2,}", t)]
     if len(alpha_tokens) < 5:
         return ""
-    return snippet.lower().capitalize()
+    alpha_chars = sum(1 for ch in snippet if ch.isalpha())
+    upper_chars = sum(1 for ch in snippet if ch.isupper())
+    if alpha_chars and upper_chars > alpha_chars * 0.65:
+        snippet = snippet.lower().capitalize()
+    if snippet and snippet[-1] not in ".!?":
+        snippet += "."
+    return snippet
 
 
-GENERIC_VICEPRINT_TITLES = [
-    "GTA 6 Vice City Chaos Escalated Fast! #Shorts #GTA6",
-    "Nobody Expected This Moment in GTA 6! #Shorts #GTA6",
-    "GTA 6 Open World Details Look Unreal! #Shorts #GTA6",
-    "Vice City Streets Have Zero Chill in GTA 6! #Shorts #GTA6",
-    "How Did He Survive This in GTA 6? #Shorts #GTA6",
-    "Rockstar Packed GTA 6 With Wild Details! #Shorts #GTA6",
-]
-
-
-def build_viceprint_tags(title: str = "") -> List[str]:
-    """Builds 12-14 targeted GTA 6 Shorts SEO tags without duplicates."""
-    base = [
-        "gta 6",
-        "gta 6 gameplay",
-        "grand theft auto vi",
-        "grand theft auto 6",
-        "gta 6 clips",
-        "gta 6 moments",
-        "gta 6 secrets",
-        "vice city",
-        "leonida",
-        "rockstar games",
-        "gta 6 shorts",
+def build_viceprint_tags(title: str = "", game_key: Optional[str] = None) -> List[str]:
+    """Builds 12-14 accurate Shorts SEO tags matching the video's actual game and Easter egg topic."""
+    game = detect_game(title, preferred_key=game_key)
+    tags: List[str] = []
+    if game:
+        tags.extend(game["tags"])
+    tags.extend([
+        "easter eggs",
+        "video game easter eggs",
+        "hidden secrets",
+        "gaming secrets",
+        "details you missed",
+        "game secrets",
         "gaming",
+        "youtube shorts",
         "shorts",
-    ]
+    ])
     low = (title or "").lower()
-    if "police" in low or "chase" in low or "cop" in low:
-        base.insert(3, "gta 6 police chase")
-    elif "heist" in low or "mission" in low:
-        base.insert(3, "gta 6 mission")
-    return base[:14]
+    if any(k in low for k in ("creepy", "scary", "ghost", "horror", "haunted")):
+        tags.insert(2, "creepy easter eggs")
+    elif any(k in low for k in ("ufo", "alien", "mystery")):
+        tags.insert(2, "gaming mysteries")
+    deduped = list(dict.fromkeys(tags))
+    return deduped[:14]
 
 
-def _pick_curated_title(speak_title: str, history_records: Optional[Sequence[Dict[str, Any]]] = None) -> str:
-    """Uses cleaned scene title when descriptive; picks fresh high-CTR title when source title is generic."""
-    generic = speak_title.lower() in {"gta 6 gameplay highlights", "gta 6 stream", "gta vi stream"}
-    if not generic:
-        return _clean_viceprint_title(speak_title)
-    used = {str(r.get("title") or "").lower() for r in (history_records or []) if isinstance(r, dict)}
-    for cand in GENERIC_VICEPRINT_TITLES:
-        if cand.lower() not in used:
-            return cand
-    return GENERIC_VICEPRINT_TITLES[len(history_records or []) % len(GENERIC_VICEPRINT_TITLES)]
+def has_grounded_egg_context(
+    chapter_title: str = "",
+    window_cues: Optional[Sequence[Dict[str, Any]]] = None,
+    whisper_words: Optional[Sequence[Dict[str, Any]]] = None,
+    source_title: str = "",
+) -> bool:
+    """True when narration can be grounded strictly in the visual window (never blind guesswork)."""
+    clean_ch = _clean_speakable_title(chapter_title) if chapter_title else ""
+    if clean_ch and not _FILLER_CHAPTER_RE.search(clean_ch) and len(clean_ch.split()) >= 2:
+        if not clean_ch.lower().endswith("hidden secret"):
+            return True
+    cue_tokens = sum(len(str(c.get("text") or "").split()) for c in (window_cues or []))
+    whisper_tokens = len(whisper_words or [])
+    if cue_tokens >= 10 or whisper_tokens >= 10:
+        return True
+    if source_title and EASTER_EGG_SIGNAL_RE.search(source_title) and not _LISTICLE_TITLE_RE.search(source_title):
+        return True
+    return False
+
+
+def _rewrite_with_groq(
+    game_label: str,
+    source_title: str,
+    chapter_title: str,
+    transcript_excerpt: str,
+    max_words: int = 85,
+) -> Optional[str]:
+    """Optional free Groq LLM rewrite locked strictly to chapter & transcript facts."""
+    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    if not api_key or (not chapter_title and not transcript_excerpt):
+        return None
+    prompt = (
+        f"Game: {game_label}\n"
+        f"Video Title: {source_title}\n"
+        f"Chapter / Secret Name: {chapter_title or 'Not provided'}\n"
+        f"Exact Transcript Inside Clip: {transcript_excerpt or 'None'}\n\n"
+        f"Write a punchy YouTube Shorts voiceover script under {max_words} words explaining ONLY this exact Easter egg "
+        f"or hidden detail while matching what is visible in the clip. Start with a curiosity hook, explain the secret "
+        f"clearly using only facts above (invent NOTHING), end with one short engagement question. Plain spoken ASCII prose only, no hashtags."
+    )
+    payload = json.dumps({
+        "model": os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant"),
+        "messages": [
+            {"role": "system", "content": "You write accurate, punchy gaming Easter egg narration grounded strictly in provided context."},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.4,
+        "max_tokens": 220,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "chat-clip-finder/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+        cleaned = sanitize_tts_text(text)
+        if len(cleaned.split()) >= 18:
+            return cleaned
+    except Exception:
+        pass
+    return None
 
 
 def build_grounded_narration(
     source_title: str,
     channel_name: str = "",
     transcript_words: Optional[Sequence[Dict[str, Any]]] = None,
-    n_bursts: int = 4,
+    n_bursts: int = 1,
     is_muted: bool = False,
     history_records: Optional[Sequence[Dict[str, Any]]] = None,
+    chapter_title: str = "",
+    window_cues: Optional[Sequence[Dict[str, Any]]] = None,
+    game_key: Optional[str] = None,
+    max_words: int = 95,
 ) -> Dict[str, Any]:
-    """Builds ~38s unbranded retention narration and SEO title grounded in downloaded gameplay."""
-    speak_title = _clean_speakable_title(source_title, channel_name)
-    upload_title = _pick_curated_title(speak_title, history_records=history_records)
-    creator = re.sub(r"[^\w\s'-]", "", (channel_name or "")).strip()
-    is_generic = speak_title.lower() == "gta 6 gameplay highlights"
+    """Builds accurate Easter egg narration and SEO title locked to the clip's chapter and transcript."""
+    game = detect_game(f"{source_title} {chapter_title}", preferred_key=game_key)
+    game_label = game["label"] if game else "Gaming"
+    game_canon = game["key"] if game else "gaming"
 
-    snippet = "" if is_muted else _clean_spoken_snippet(transcript_words)
-    low_ctx = f"{speak_title} {snippet}".lower()
+    clean_chapter = _clean_speakable_title(chapter_title, channel_name, game_label=game_label) if chapter_title else ""
+    if clean_chapter.lower().endswith("hidden secret"):
+        clean_chapter = ""
+    clean_source = _clean_speakable_title(source_title, channel_name, game_label=game_label)
 
-    if any(k in low_ctx for k in ("police", "chase", "cop", "wanted", "escape", "arrest")):
-        hook = "Nobody expected the heat in Vice City to escalate this fast."
-        angle = (
-            "One wrong move pulls law enforcement from every corner of the block, "
-            "forcing split-second turns through tight city lanes before roadblocks lock down."
-        )
-    elif any(k in low_ctx for k in ("heist", "mission", "rob", "vault", "finale", "steal")):
-        hook = "This GTA 6 sequence goes sideways in a matter of seconds."
-        angle = (
-            "Notice how fast the pacing shifts from quiet setup to total chaos, "
-            "testing timing, positioning, and every getaway angle under pressure."
-        )
-    elif any(k in low_ctx for k in ("secret", "easter", "mystery", "hidden", "alien", "devil", "ufo")):
-        hook = "Most players walk straight past hidden details like this in GTA 6."
-        angle = (
-            "Rockstar buried tiny clues, environmental storytelling, and eerie encounters off the main road, "
-            "and each cut catches another detail hiding in plain sight."
-        )
-    elif any(k in low_ctx for k in ("drive", "driving", "drift", "stunt", "race", "bike", "car")):
-        hook = "Clean driving in GTA 6 gets out of hand faster than it looks."
-        angle = (
-            "Watch how quickly heavy traffic, tight corners, and street hazards turn a routine cruise "
-            "into a chaotic save across Vice City."
-        )
-    else:
-        hook = "Watch how quickly Vice City turns routine gameplay into pure chaos."
-        angle = (
-            "From sharp street lighting to unpredictable NPC reactions around every corner, "
-            "the open world in GTA 6 punishes hesitation the second you drop your guard."
-        )
+    # Focus the upload title on the specific Easter egg shown on screen
+    display_focus = clean_chapter or clean_source
+    upload_title = _clean_viceprint_title(display_focus, game_key=game_canon)
+    used_titles = {str(r.get("title") or "").lower() for r in (history_records or []) if isinstance(r, dict)}
+    if upload_title.lower() in used_titles and clean_chapter and clean_source and clean_chapter != clean_source:
+        upload_title = _clean_viceprint_title(f"{clean_chapter} Secret", game_key=game_canon)
 
-    spoken_focus = speak_title.split(" - ", 1)[0].strip() if " - " in speak_title and len(speak_title) > 36 else speak_title
-    if creator and not is_generic and creator.lower() not in spoken_focus.lower():
-        setup = f"During {spoken_focus} with {creator}, the whole run flips on a dime."
-    elif creator:
-        setup = f"In this Vice City session from {creator}, things spin out of control fast."
-    elif not is_generic:
-        setup = f"During {spoken_focus}, everything escalates the moment the pressure hits."
-    else:
-        setup = "Across this GTA 6 Vice City run, every second packs a wild surprise."
-
-    n_count = max(1, int(n_bursts))
-    if snippet:
-        mid = f"At the center of this run: {snippet}. {angle}"
-    elif n_count == 1:
-        mid = f"Stay locked on this uncut sequence as the action unfolds. {angle}"
-    else:
-        mid = f"Across {n_count} fast-paced gameplay cuts, you can watch the tension climb frame by frame. {angle}"
-
-    outro = (
-        "Most players miss how much detail Rockstar built into moments like this until it is too late. "
-        "Drop a comment on which part caught you off guard first, and subscribe for daily GTA 6 clips."
+    cue_texts = [str(c.get("text") or "").strip() for c in (window_cues or []) if str(c.get("text") or "").strip()]
+    snippet = _clean_spoken_snippet(
+        None if is_muted else transcript_words,
+        cue_texts=cue_texts or None,
+        max_words=max(25, max_words - 24),
     )
-    script = f"{hook} {setup} {mid} {outro}"
+
+    ai_script = _rewrite_with_groq(game_label, clean_source, clean_chapter, snippet, max_words=max_words)
+    if ai_script:
+        return {
+            "title": upload_title,
+            "script": ai_script,
+            "tags": build_viceprint_tags(upload_title, game_key=game_canon),
+            "game": game_canon,
+            "game_label": game_label,
+            "hashtag": game["hashtag"] if game else "#Gaming",
+        }
+
+    if clean_chapter:
+        hook = f"Most players completely walk past this {clean_chapter} secret in {game_label}."
+    elif snippet:
+        hook = f"Look closely at what happens right here inside {game_label}."
+    else:
+        hook = f"Watch closely for this hidden detail in {game_label}: {clean_source}."
+
+    if snippet:
+        body = snippet
+    elif clean_chapter:
+        body = (
+            f"Keep your eyes on the scene as this {clean_chapter} Easter egg triggers right on screen."
+        )
+    else:
+        body = f"Pay close attention to the details unfolding here in {clean_source}."
+
+    outro = "Did you spot this hidden detail on your playthrough?"
+    words_list = sanitize_tts_text(f"{hook} {body} {outro}").split()
+    if len(words_list) > max_words:
+        words_list = words_list[: max(24, max_words)]
+        script = " ".join(words_list).rstrip(",;:") + "."
+    else:
+        script = " ".join(words_list)
+
     return {
         "title": upload_title,
         "script": sanitize_tts_text(script),
-        "tags": build_viceprint_tags(upload_title),
+        "tags": build_viceprint_tags(upload_title, game_key=game_canon),
+        "game": game_canon,
+        "game_label": game_label,
+        "hashtag": game["hashtag"] if game else "#Gaming",
     }
 
 VICEPRINT_QUERIES = [
-    "gta 6 secret",
-    "gta 6 hidden details",
-    "gta 6 tips and tricks",
-    "gta 6 easter egg",
-    "gta 6 secrets gameplay",
-    "gta 6 gameplay no commentary",
+    q for g in VICEPRINT_GAMES for q in g["queries"]
 ]
 
 VICEPRINT_SEARCH_URLS = [
@@ -250,195 +423,73 @@ VICEPRINT_SEARCH_URLS = [
 EXCLUDE_TALK_RE = re.compile(
     r"\b(news|leak(s|ed)?|rumor(s|ed)?|trailer|countdown|count\s?down|release\s+(date|time)|"
     r"pre-?order|pc\s+port|specs|requirements|unboxing|collector'?s\s+edition|podcast|"
-    r"reaction\s+to\s+(the\s+)?trailer)\b",
+    r"reaction\s+to\s+(the\s+)?trailer|tier\s?list|review(s|ed)?)\b",
     re.I,
 )
 
 TWITCH_EXCLUDE_RE = re.compile(
     r"\b(react(s|ing|ion)?|trailer|just\s+chatting|podcast|sleeping|sleep\s+stream|"
     r"subathon|marry|kai\s+vs|vs\s+speed|waiting\s+room|countdown|irl|tier\s?list|"
-    r"ranking\s+movies|watching\s+videos|music\s+review|drama)\b",
+    r"ranking\s+movies|watching\s+videos|music\s+review|drama|roleplay|\w+rp|\brp)\b",
     re.I,
 )
 
 TWITCH_GAMEPLAY_RE = re.compile(
-    r"\b(gameplay|playthrough|walkthrough|story\s+mode|100%|secrets?|easter\s*eggs?|"
-    r"no\s+commentary|free\s*roam|exploration|missions?|heist|chapter|part\s*\d+|ep\.?\s*\d+)\b",
+    r"\b(easter\s*eggs?|secrets?|hidden|mythbusters?|mysteries|secret\s+hunt|lore|details?)\b",
     re.I,
 )
 
-VICEPRINT_TOPICS = [
-    {
-        "id": "secret_workout",
-        "title": "Get STRONGER FAST in GTA 6! (Secret Workout) #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "Here's how to make Jason way tougher in GTA 6, and most players have no idea this exists! "
-            "Deep in Vice City Beach, behind the boardwalk, there's an unmarked outdoor gym. "
-            "If you complete three sets of bench press and pull-ups, your character gets permanent strength and stamina boosts. "
-            "Your melee hits do twenty percent more damage, and you can sprint twice as long without slowing down. "
-            "But watch out: working out when your stamina is completely drained causes muscle fatigue for twenty-four in-game hours. "
-            "Share this with your friends before they miss it!"
-        ),
-        "tags": ["gta 6", "gta 6 secrets", "gta 6 gameplay", "grand theft auto vi", "vice city", "gaming", "shorts"],
-        "search_query": "gta 6 gameplay no commentary",
-    },
-    {
-        "id": "creepiest_secret",
-        "title": "The CREEPIEST Secret in GTA 6! (Snake Mystery) #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "This is hands down the creepiest secret hidden in the entire GTA 6 map! "
-            "If you travel deep into the Leonida Everglades at three AM during a thunderstorm, "
-            "you'll hear a strange rattling noise near the abandoned wooden shack. "
-            "Look closely into the muddy swamp grass and you will spot a massive predator snake that doesn't show up on your radar. "
-            "Rockstar hidden details like this make exploring Vice City insane. "
-            "Share this with someone who needs to see it!"
-        ),
-        "tags": ["gta 6", "gta 6 secrets", "gta 6 easter egg", "leonida", "vice city", "gaming", "shorts"],
-        "search_query": "gta 6 secret easter egg gameplay",
-    },
-    {
-        "id": "underwater_lab",
-        "title": "The CREEPIEST Place Under the Water in GTA 6! #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "There is an underwater secret research lab in GTA 6 that Rockstar never mentioned! "
-            "Off the southern coast of the Keys, dive down past the sunken cargo containers with scuba gear. "
-            "Hidden inside the trench is an airlocked submerged laboratory with flickering emergency lights. "
-            "Inside you can find classified blueprints and rare high-tier gear spawns. "
-            "Just watch your oxygen tank before diving down. "
-            "Share this with your crew so they know where to dive!"
-        ),
-        "tags": ["gta 6", "gta 6 underwater", "gta 6 secrets", "vice city keys", "gaming", "shorts"],
-        "search_query": "gta 6 underwater secrets gameplay",
-    },
-    {
-        "id": "3_hidden_tricks",
-        "title": "3 HIDDEN TRICKS in GTA 6 You Need to Know! #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "Here are three hidden tricks in GTA 6 you definitely need to know! "
-            "Number one: you can swap shoulder angles cleanly by tapping aim while moving behind cover. "
-            "Number two: ducking behind engine blocks shields you from heavy caliber rifle rounds that pierce car doors. "
-            "And number three: cutting your headlights at night drops your detection radius when escaping police patrols. "
-            "Master these three early and combat gets twice as easy!"
-        ),
-        "tags": ["gta 6", "gta 6 tricks", "gta 6 tips", "gta 6 gameplay", "gaming", "shorts"],
-        "search_query": "gta 6 tips and tricks gameplay",
-    },
-    {
-        "id": "money_stash",
-        "title": "SECRET Cash Stash in GTA 6! (Hidden Spot) #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "This secret cash stash in GTA 6 gives you a huge early-game boost! "
-            "Over in the industrial docks district, check behind the tall stacked shipping containers near the crane. "
-            "Climb up the yellow maintenance ladder onto the upper catwalk. "
-            "Tucked behind the rusted vent is a hidden lockbox packed with cash and rare weapon parts. "
-            "Grab this early before spending money on upgrades!"
-        ),
-        "tags": ["gta 6", "gta 6 money", "gta 6 loot", "gta 6 gameplay", "vice city", "gaming", "shorts"],
-        "search_query": "gta 6 gameplay vice city free roam",
-    },
-    {
-        "id": "gator_detail",
-        "title": "Insane GATOR Physics Detail in GTA 6! (Secret Detail) #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "Rockstar put an insane wildlife detail inside the swamps of GTA 6! "
-            "If you fire warning shots into the air near the Leonida riverbank, nearby alligators immediately bolt back into the deep water. "
-            "Wait thirty seconds without moving, and they slowly stalk right back toward the shoreline watching your noise level. "
-            "NPCs walking near the water edge will actually freeze in panic if they spot one lunging. "
-            "It's wild how realistic the wildlife AI is!"
-        ),
-        "tags": ["gta 6", "gta 6 details", "gta 6 wildlife", "gta 6 secrets", "gaming", "shorts"],
-        "search_query": "gta 6 hidden details gameplay",
-    },
-    {
-        "id": "motel_safe_code",
-        "title": "Crack This Hidden MOTEL SAFE in GTA 6! (Secret Code) #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "Most players walk straight past this hidden safe inside an abandoned highway motel in GTA 6! "
-            "Check inside room number nine near the flickering neon sign off Route Twenty-Seven. "
-            "Behind the tilted wall mirror sits a heavy steel wall safe with a faded scratch mark on the dial. "
-            "Look on the back of the crumpled diner receipt on the nightstand to find the combination. "
-            "Open it up for fast emergency cash and a custom sidearm!"
-        ),
-        "tags": ["gta 6", "gta 6 secret safe", "gta 6 secrets", "gta 6 gameplay", "gaming", "shorts"],
-        "search_query": "gta 6 secret location gameplay",
-    },
-    {
-        "id": "car_trunk_loot",
-        "title": "Search CAR TRUNKS in GTA 6 For Rare Gear! #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "Stop ignoring random parked cars in GTA 6, because Rockstar hid a massive loot system inside car trunks! "
-            "Unlike older GTA games where cars are just rides, prying open trunks in affluent Vice Beach neighborhoods can spawn tactical bags, "
-            "high-end watches, and extra armor plates you can store straight in your duffel bag. "
-            "Watch out for alarmed luxury coupes though, because neighbors actually call the cops on your plate number!"
-        ),
-        "tags": ["gta 6", "gta 6 trunks", "gta 6 mechanics", "gta 6 gameplay", "gaming", "shorts"],
-        "search_query": "gta 6 new mechanics gameplay",
-    },
-    {
-        "id": "guard_dog_trick",
-        "title": "SECRET Trick to Calm GUARD DOGS in GTA 6! #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "Getting spotted by estate guard dogs in GTA 6 ruins stealth missions fast, unless you use this hidden trick! "
-            "Before sneaking onto high-security mansions, stop by a late-night convenience store and stock up on meat snacks. "
-            "When a patrol dog starts barking through the hedge, toss a snack near the fence and crouch quietly in shadow. "
-            "It completely stops barking and lets you slip straight past security cameras!"
-        ),
-        "tags": ["gta 6", "gta 6 stealth", "gta 6 tips", "gta 6 secret", "gaming", "shorts"],
-        "search_query": "gta 6 stealth gameplay",
-    },
-    {
-        "id": "police_witness_system",
-        "title": "How GTA 6 POLICE TRACK YOUR CAR! (Must Know) #Shorts #GTA6",
-        "hook": "",
-        "script": (
-            "You can't just respray your ride and vanish in GTA 6 anymore, because police track witness descriptions! "
-            "After a chase, witnesses report your exact car model, paint color, and license plate over police dispatch. "
-            "If you leave an active scene in that same car, cruisers immediately lock onto you at roadblocks. "
-            "Duck into a quiet alley, swap outfits, and steal a low-profile sedan to wipe your heat level clean!"
-        ),
-        "tags": ["gta 6", "gta 6 police", "gta 6 escape", "gta 6 details", "gaming", "shorts"],
-        "search_query": "gta 6 police chase gameplay",
-    },
-]
+# Deprecated fictional topics list kept empty so footage is never paired with fabricated scripts.
+VICEPRINT_TOPICS: List[Dict[str, Any]] = []
 
 
-def is_viceprint_candidate(title: str) -> bool:
-    """True for real GTA 6 secret/trick/easter-egg/gameplay videos; rejects news/trailers/older GTAs."""
+def is_viceprint_candidate(title: str, game_key: Optional[str] = None) -> bool:
+    """True for English Easter-egg / hidden-secret game videos; rejects news/trailers/podcasts."""
     t = title or ""
-    if not discover.GTA6_RE.search(t):
-        return False
-    if discover.OTHER_GTA_RE.search(t):
-        return False
-    if discover.OTHER_GAME_RE.search(t):
+    if not discover.is_english_candidate(t):
         return False
     if EXCLUDE_TALK_RE.search(t):
+        return False
+    game = detect_game(t)
+    if not game:
+        return False
+    if game_key and game["key"] != game_key:
+        return False
+    if not EASTER_EGG_SIGNAL_RE.search(t):
         return False
     return True
 
 
 def is_viceprint_twitch_candidate(title: str, strict_gameplay: bool = True) -> bool:
-    """Filters Twitch VOD titles strictly to GTA 6 gameplay/playthroughs, blocking trailers & react bait."""
+    """Filters Twitch VOD backups strictly to multi-game Easter egg / secret exploration streams."""
     t = title or ""
-    if not discover.GTA6_RE.search(t):
+    if not discover.is_english_candidate(t):
         return False
-    if discover.OTHER_GTA_RE.search(t):
+    if TWITCH_EXCLUDE_RE.search(t) or EXCLUDE_TALK_RE.search(t):
         return False
-    if discover.OTHER_GAME_RE.search(t):
+    if not detect_game(t):
         return False
-    if TWITCH_EXCLUDE_RE.search(t):
-        return False
-    if strict_gameplay and not TWITCH_GAMEPLAY_RE.search(t):
+    if strict_gameplay and not EASTER_EGG_SIGNAL_RE.search(t):
         return False
     return True
+
+
+def _ordered_queries(
+    history_records: Optional[Sequence[Dict[str, Any]]] = None,
+    extra_query: Optional[str] = None,
+) -> List[str]:
+    """Rotates game queries so recently uploaded games don't repeat consecutively."""
+    recent_titles = " ".join(
+        str(r.get("title") or "") for r in (history_records or [])[-3:] if isinstance(r, dict)
+    )
+    last_game = detect_game(recent_titles)
+    games_sorted = list(VICEPRINT_GAMES)
+    if last_game:
+        games_sorted = [g for g in games_sorted if g["key"] != last_game["key"]] + [last_game]
+    rotated_queries = [q for g in games_sorted for q in g["queries"]]
+    if extra_query:
+        return list(dict.fromkeys([extra_query] + rotated_queries))
+    return list(dict.fromkeys(rotated_queries))
 
 
 def discover_viceprint_candidates(
@@ -446,42 +497,44 @@ def discover_viceprint_candidates(
     seen_ids: Optional[set] = None,
     cookies: Optional[str] = None,
     proxy: Optional[str] = None,
-    min_duration: int = 75,
-    max_duration: int = 36000,
-    min_views: int = 500,
+    min_duration: int = 65,
+    max_duration: int = 14400,
+    min_views: int = 1000,
     extra_query: Optional[str] = None,
+    history_records: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Discovers non-repeating GTA 6 secrets, tips, easter eggs, and gameplay videos."""
+    """Discovers non-repeating Easter egg & hidden-secret videos across curated open-world games."""
     import urllib.parse
 
     seen = set(seen_ids or ())
     by_id: Dict[str, Dict[str, Any]] = {}
-    queries = ([extra_query] + VICEPRINT_QUERIES) if extra_query else VICEPRINT_QUERIES
-    for q in dict.fromkeys(queries):
+    recent_games = {
+        g["key"]
+        for r in (history_records or [])[-2:]
+        if isinstance(r, dict)
+        for g in [detect_game(str(r.get("title") or ""))]
+        if g
+    }
+
+    for q in _ordered_queries(history_records=history_records, extra_query=extra_query):
         url = VICEPRINT_SEARCH_URLS[0].format(q=urllib.parse.quote_plus(q))
-        entries = discover._ytdlp_flat(url, 15, cookies=cookies, proxy=proxy)
+        entries = discover._ytdlp_flat(url, 10, cookies=cookies, proxy=proxy)
         for e in entries:
             c = discover._yt_candidate(e, f"viceprint: {q}")
             if c and c["id"] not in by_id:
                 by_id[c["id"]] = c
 
-    # Strictly Grand Theft Auto VI on Twitch (enforce GTA 6 exclusive directive until 1 Dec 2026)
+    # Reserve optional Twitch Easter-egg hunt backups only as last-resort candidates
     tw_cands: List[Dict[str, Any]] = []
     try:
         _, tw_logins = discover.load_followed("streamers.txt")
-        tw_cands = discover.twitch_top("Grand Theft Auto VI", n=40, logins=tw_logins)
+        for g in VICEPRINT_GAMES[:4]:
+            tw_cands.extend(discover.twitch_top(g["twitch_category"], n=10, logins=tw_logins))
     except Exception as e:
         print(f"   (Twitch Viceprint discovery skipped: {e})", flush=True)
 
-    # Prioritize strict gameplay Twitch VODs, then append relaxed GTA 6 non-react VODs as backups
-    strict_tw = [c for c in tw_cands if is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=True)]
-    strict_ids = {c["id"] for c in strict_tw}
-    relaxed_tw = [
-        c for c in tw_cands
-        if c["id"] not in strict_ids and is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=False)
-    ]
-    for c in strict_tw + relaxed_tw:
-        if c and c["id"] not in by_id:
+    for c in tw_cands:
+        if c and c["id"] not in by_id and is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=True):
             by_id[c["id"]] = c
 
     ranked = []
@@ -499,43 +552,177 @@ def discover_viceprint_candidates(
             continue
         is_twitch = c.get("platform") == "twitch"
         if is_twitch:
-            if not is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=False):
+            if not is_viceprint_twitch_candidate(c.get("title", ""), strict_gameplay=True):
                 continue
         elif not is_viceprint_candidate(c.get("title", "")):
             continue
 
-        secret_bonus = 2.0 if re.search(r"\b(secret|hidden|trick|easter\s*egg|detail|tip|mystery)\b", c["title"], re.I) else 1.0
-        playthrough_bonus = 1.6 if TWITCH_GAMEPLAY_RE.search(c["title"]) else 1.0
-        no_cam_bonus = 1.4 if re.search(r"\b(no\s*cam|no\s*facecam|no\s*commentary|walkthrough|longplay)\b", c["title"], re.I) else 1.0
-        platform_weight = 0.35 if is_twitch else 1.0
-        c["score"] = max(c.get("views", 1000), 1000) * secret_bonus * playthrough_bonus * no_cam_bonus * platform_weight
+        game = detect_game(c.get("title", "")) or {"key": "gaming", "label": "Gaming"}
+        c["game"] = game["key"]
+        c["game_label"] = game["label"]
+
+        egg_bonus = 2.5 if re.search(r"\b(easter\s*eggs?|hidden\s+secrets?|secrets?)\b", c["title"], re.I) else 1.3
+        diversity_bonus = 0.65 if game["key"] in recent_games else 1.5
+        no_cam_bonus = 1.4 if re.search(r"\b(no\s*cam|no\s*facecam|no\s*commentary)\b", c["title"], re.I) else 1.0
+        platform_weight = 0.25 if is_twitch else 1.0
+        c["score"] = max(c.get("views", 1000), 1000) * egg_bonus * diversity_bonus * no_cam_bonus * platform_weight
         ranked.append(c)
 
     ranked.sort(key=lambda x: -x["score"])
-    # Preserve Twitch VOD backups inside the returned slice so YouTube
-    # datacenter bot-blocks cannot starve discovery or stall on webcam streamers.
     tw_ranked = [c for c in ranked if c.get("platform") == "twitch"]
-    other_ranked = [c for c in ranked if c.get("platform") != "twitch"]
-    max_tw = 10 if count >= 16 else (6 if count >= 12 else min(4, count))
-    if tw_ranked and len(other_ranked) > max(1, count - max_tw):
-        reserve_tw = min(max_tw, len(tw_ranked), count)
-        keep_other = max(0, count - reserve_tw)
-        return other_ranked[:keep_other] + tw_ranked[:reserve_tw]
+    yt_ranked = [c for c in ranked if c.get("platform") != "twitch"]
+    if tw_ranked and yt_ranked:
+        reserve_tw = min(4, len(tw_ranked), max(1, count // 4))
+        return yt_ranked[: count - reserve_tw] + tw_ranked[:reserve_tw]
     return ranked[:count]
 
 
-def pick_topic(history_records: Optional[List[Dict[str, Any]]] = None, preferred_id: Optional[str] = None) -> Dict[str, Any]:
-    """Picks an unbranded GTA 6 topic script, avoiding recently published titles."""
-    if preferred_id:
-        for t in VICEPRINT_TOPICS:
-            if t["id"] == preferred_id:
-                return t
+def pick_best_egg_window(
+    info: Dict[str, Any],
+    cues: Optional[Sequence[Dict[str, Any]]] = None,
+    target_len: float = 50.0,
+    min_len: float = 26.0,
+) -> Dict[str, Any]:
+    """Selects ONE cohesive Easter-egg window using chapters first, then VTT cues, then heatmap."""
+    dur = float(info.get("duration") or 0.0)
+    chapters = list(info.get("chapters") or [])
+    cue_list = list(cues or [])
 
-    used_titles = {str(rec.get("title", "")).lower() for rec in (history_records or []) if isinstance(rec, dict)}
-    for topic in VICEPRINT_TOPICS:
-        if topic["title"].lower() not in used_titles:
-            return topic
-    return VICEPRINT_TOPICS[len(history_records or []) % len(VICEPRINT_TOPICS)]
+    def _window_cues(s: float, e: float) -> Tuple[List[Dict[str, Any]], str]:
+        inside = [c for c in cue_list if float(c.get("end", 0)) > s + 0.4 and float(c.get("start", 0)) < e - 0.4]
+        summary = " ".join(str(c.get("text") or "").strip() for c in inside).strip()
+        return inside, re.sub(r"\s+", " ", summary)
+
+    # 1. Chapter-locked selection (strongest visual-to-narration match)
+    scored_chapters: List[Tuple[float, float, float, str]] = []
+    for idx, ch in enumerate(chapters):
+        ch_start = float(ch.get("start_time") or 0.0)
+        ch_end = float(ch.get("end_time") or 0.0)
+        ch_title = str(ch.get("title") or "").strip()
+        span = ch_end - ch_start
+        if span < min_len or not ch_title or _FILLER_CHAPTER_RE.search(ch_title):
+            continue
+        trim_head = 1.5 if (span >= min_len + 2.5 and idx > 0) else 0.0
+        s = ch_start + trim_head
+        if ch_end - s > target_len + 4.0:
+            # Anchor near an explicit reveal cue inside the chapter if VTT exists
+            inner_cues = [c for c in cue_list if s <= float(c.get("start", 0)) <= ch_end - min_len]
+            reveal_cue = next(
+                (c for c in inner_cues if EASTER_EGG_SIGNAL_RE.search(str(c.get("text") or ""))),
+                None,
+            )
+            if reveal_cue:
+                s = float(reveal_cue["start"])
+            e = min(ch_end - 0.3, s + target_len)
+        else:
+            e = min(ch_end - 0.3, s + target_len)
+        if e - s < min_len:
+            continue
+
+        score = 0.0
+        if EASTER_EGG_SIGNAL_RE.search(ch_title):
+            score += 5.0
+        if ch_start >= 10.0:
+            score += 2.0
+        if 26.0 <= span <= 85.0:
+            score += 2.0
+        n_inner_cues = sum(1 for c in cue_list if float(c.get("end", 0)) > s and float(c.get("start", 0)) < e)
+        if n_inner_cues >= 6:
+            score += 3.0
+        elif n_inner_cues >= 3:
+            score += 1.5
+        scored_chapters.append((score, round(s, 2), round(e, 2), ch_title))
+
+    if scored_chapters:
+        scored_chapters.sort(key=lambda x: (-x[0], x[1]))
+        _, s, e, ch_title = scored_chapters[0]
+        wc, summary = _window_cues(s, e)
+        return {
+            "start_s": s, "end_s": e, "chapter_title": ch_title,
+            "window_cues": wc, "spoken_summary": summary, "source": "chapter",
+        }
+
+    # 2. VTT transcript cue discovery (for unchaptered videos)
+    if cue_list:
+        min_start = min(25.0, max(0.0, dur * 0.08)) if dur > 90.0 else 0.0
+        max_end = max(min_start + target_len, dur - 18.0) if dur > 90.0 else (dur or 9999.0)
+        best_cue_score = -1.0
+        best_range: Optional[Tuple[float, float]] = None
+        for cue in cue_list:
+            t0 = float(cue.get("start") or 0.0)
+            if t0 < min_start or (dur and t0 + min_len > max_end):
+                continue
+            t1 = min(dur or (t0 + target_len), t0 + target_len)
+            if dur and t1 - t0 < min_len:
+                continue
+            wc, txt = _window_cues(t0, t1)
+            egg_hits = len(EASTER_EGG_SIGNAL_RE.findall(txt))
+            if egg_hits == 0 and len(wc) < 6:
+                continue
+            score = egg_hits * 4.0 + min(len(txt.split()), 130) * 0.1
+            if score > best_cue_score:
+                best_cue_score = score
+                best_range = (round(t0, 2), round(t1, 2))
+        if best_range:
+            wc, summary = _window_cues(*best_range)
+            return {
+                "start_s": best_range[0], "end_s": best_range[1], "chapter_title": "",
+                "window_cues": wc, "spoken_summary": summary, "source": "transcript",
+            }
+
+    # 3. YouTube Most Replayed heatmap peak (avoiding intro/outro)
+    heatmap = list(info.get("heatmap") or [])
+    if heatmap and dur > min_len:
+        best_hm = max(
+            (
+                h for h in heatmap
+                if float(h.get("start_time") or 0) >= 12.0
+                and float(h.get("start_time") or 0) <= max(12.0, dur - min_len - 10.0)
+            ),
+            key=lambda h: float(h.get("value") or 0.0),
+            default=None,
+        )
+        if best_hm:
+            s = round(max(12.0, min(dur - min_len, float(best_hm.get("start_time") or 12.0))), 2)
+            e = round(min(dur, s + target_len), 2)
+            wc, summary = _window_cues(s, e)
+            return {
+                "start_s": s, "end_s": e, "chapter_title": "",
+                "window_cues": wc, "spoken_summary": summary, "source": "heatmap",
+            }
+
+    # 4. Safe mid-video fallback
+    s, e = pick_best_segment("", dur, Path("."), target_len=target_len)
+    wc, summary = _window_cues(s, e)
+    return {
+        "start_s": s, "end_s": e, "chapter_title": "",
+        "window_cues": wc, "spoken_summary": summary, "source": "segment",
+    }
+
+
+def plan_easter_egg_window(
+    video_url: str,
+    duration: float,
+    work_dir: Path,
+    title: str = "",
+    target_len: float = 50.0,
+    cookies: Optional[str] = None,
+    proxy: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Fetches YouTube chapters + VTT subtitles + heatmap to lock visuals to one Easter egg."""
+    info = sources.video_info(video_url, cookies=cookies, proxy=proxy)
+    if not info.get("duration") and duration:
+        info["duration"] = float(duration)
+    cues = sources.fetch_subtitles(video_url, work_dir, cookies=cookies, proxy=proxy)
+    plan = pick_best_egg_window(info, cues, target_len=target_len)
+    plan["video_info"] = info
+    return plan
+
+
+def pick_topic(history_records: Optional[List[Dict[str, Any]]] = None, preferred_id: Optional[str] = None) -> Dict[str, Any]:
+    """Legacy hook converted to real query passthrough so fabricated scripts are never used."""
+    q = (preferred_id or "gta 5 easter eggs and secrets").replace("_", " ").strip()
+    return {"id": q, "search_query": q, "title": q, "script": "", "tags": build_viceprint_tags(q)}
 
 
 def align_script_words(script: str, whisper_words: List[Dict[str, Any]], total_dur: float) -> List[Dict[str, Any]]:
@@ -1174,7 +1361,12 @@ def build_viceprint_jumpcuts(
         raise RuntimeError("Invalid gameplay duration across source clips")
 
     all_have_aud = keep_audio and all(x["has_aud"] for x in infos)
-    n_cuts = max(1, int(round(target_duration / cut_sec)))
+    if len(infos) == 1 and cut_sec <= 0:
+        n_cuts = 1
+        effective_cut = min(target_duration, infos[0]["dur"])
+    else:
+        n_cuts = max(1, int(round(target_duration / max(0.5, cut_sec))))
+        effective_cut = cut_sec
 
     ffmpeg_inputs: List[str] = []
     filter_parts: List[str] = []
@@ -1186,7 +1378,7 @@ def build_viceprint_jumpcuts(
 
     pos = 0.0
     per_src_idx = [0] * len(infos)
-    # Round-robin across bursts so consecutive cuts are genuinely different scenes
+    # Round-robin across multi-bursts; keep continuous chronological showcase when single clip + cut_sec<=0
     for c_i in range(n_cuts):
         src_idx = c_i % len(infos)
         info = infos[src_idx]
@@ -1194,20 +1386,22 @@ def build_viceprint_jumpcuts(
         local_turn = per_src_idx[src_idx]
         per_src_idx[src_idx] += 1
 
-        if len(infos) == 1:
+        if len(infos) == 1 and cut_sec <= 0:
+            start = 0.0
+        elif len(infos) == 1:
             # Spread cuts across single clip without trimming away short bursts prematurely
             edge = 0.5 if s_dur <= 24.0 else 2.0
             tail = 0.5 if s_dur <= 24.0 else 4.0
-            usable = max(0.5, s_dur - cut_sec - edge - tail)
-            start = round(min(s_dur - 1.0, edge + (c_i * max(cut_sec, usable / max(1, n_cuts))) % usable), 2)
+            usable = max(0.5, s_dur - effective_cut - edge - tail)
+            start = round(min(s_dur - 1.0, edge + (c_i * max(effective_cut, usable / max(1, n_cuts))) % usable), 2)
         elif local_turn == 0 and info.get("peak_start") is not None:
             start = round(float(info["peak_start"]), 2)
         else:
-            stride = max(cut_sec + 0.3, (s_dur - cut_sec) / max(1, (n_cuts // len(infos)) + 1))
+            stride = max(effective_cut + 0.3, (s_dur - effective_cut) / max(1, (n_cuts // len(infos)) + 1))
             base_off = float(info["peak_start"]) if info.get("peak_start") is not None else 0.0
-            start = round((base_off + local_turn * stride) % max(0.1, s_dur - cut_sec), 2)
+            start = round((base_off + local_turn * stride) % max(0.1, s_dur - effective_cut), 2)
 
-        seg_dur = round(min(cut_sec, max(0.5, target_duration - pos)), 2)
+        seg_dur = round(min(effective_cut, max(0.5, target_duration - pos)), 2)
         if seg_dur <= 0.15:
             break
         if start + seg_dur > s_dur:
@@ -1302,14 +1496,17 @@ def mix_viceprint_audio(
     return out_path
 
 
-def _clean_viceprint_title(raw_title: str) -> str:
-    """Formats a crisp clickable GTA 6 Shorts title without channel branding or Twitch bot commands."""
-    t = _clean_speakable_title(raw_title)
-    if len(t) > 76:
-        t = t[:73].rsplit(" ", 1)[0] + "..."
-    if not re.search(r"\b(gta\s*(?:6|vi)|grand\s+theft\s+auto)\b", t, re.I):
-        t = f"{t} in GTA 6"[:78]
-    return f"{t} #Shorts #GTA6"[:100]
+def _clean_viceprint_title(raw_title: str, game_key: Optional[str] = None) -> str:
+    """Formats a crisp clickable Easter-egg Shorts title with accurate game hashtag."""
+    game = detect_game(raw_title, preferred_key=game_key)
+    game_label = game["label"] if game else "Gaming"
+    hashtag = game["hashtag"] if game else "#Gaming"
+    t = _clean_speakable_title(raw_title, game_label=game_label)
+    if len(t) > 70:
+        t = t[:67].rsplit(" ", 1)[0] + "..."
+    if game and not game["title_re"].search(t):
+        t = f"{t} in {game_label}"[:74]
+    return f"{t} #Shorts {hashtag}"[:100]
 
 
 def create_viceprint_post(

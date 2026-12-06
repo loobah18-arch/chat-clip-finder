@@ -6,13 +6,15 @@ youtube_cookies.txt / cookies.txt / any *cookies*.txt in the working folder (new
 An optional proxy (--proxy or $YOUTUBE_PROXY) helps when the runner's IP is blocked anyway.
 """
 import glob
+import html
 import os
 import re
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 YT_RE = re.compile(r"(youtube\.com|youtu\.be)/", re.I)
 TWITCH_RE = re.compile(r"(twitch\.tv/videos/|^\d{6,}$)", re.I)
@@ -50,21 +52,23 @@ def _ytdlp_base(cookies=None, proxy=None, client=None, pot=True, no_cookies=Fals
     if shutil.which("node"):
         cmd += ["--js-runtimes", "node", "--remote-components", "ejs:github"]
 
+    yt_args = []
     if client:
-        cmd += ["--extractor-args", f"youtube:player_client={client}"]
+        yt_args.append(f"player_client={client}")
 
-    is_web_client = "web" in (client or "") or client is None
+    is_web_client = any(k in (client or "web") for k in ("web", "tv", "safari"))
     po_token = os.environ.get("YT_PO_TOKEN")
     visitor_data = os.environ.get("YT_VISITOR_DATA")
     if pot and is_web_client:
         if po_token and visitor_data:
-            cmd += [
-                "--extractor-args", f"youtube:po_token=web.gvs+{po_token}",
-                "--extractor-args", f"youtube:visitor_data={visitor_data}",
-            ]
+            yt_args.append(f"po_token=web.gvs+{po_token}")
+            yt_args.append(f"visitor_data={visitor_data}")
         else:
             bgutil_url = os.environ.get("BGUTIL_BASE_URL", "http://127.0.0.1:4416")
             cmd += ["--extractor-args", f"youtubepot-bgutilhttp:base_url={bgutil_url}"]
+
+    if yt_args:
+        cmd += ["--extractor-args", f"youtube:{';'.join(yt_args)}"]
 
     if not no_cookies:
         cookies_file = find_cookies(cookies)
@@ -127,31 +131,188 @@ def fetch_chat(url, out_dir, cookies=None, proxy=None, tdl="TwitchDownloaderCLI"
     return None
 
 
-def video_info(url, cookies=None, proxy=None):
-    """Title, channel and duration via yt-dlp (works for Twitch and YouTube)."""
-    import json
-    for client, use_cookies, use_pot in [
-        (None, True, True),
-        ("mweb", True, True),
-        ("ios", False, False),
-        ("visionos", False, False),
-    ]:
-        cmd = _ytdlp_base(cookies=cookies if use_cookies else None, proxy=proxy, client=client, pot=use_pot, no_cookies=not use_cookies) + [
-            "-4", "-J", "--skip-download", url
-        ]
+def parse_timestamp(ts: str) -> float:
+    """Parses VTT or chapter timestamp strings (HH:MM:SS.mmm or MM:SS) into seconds."""
+    cleaned = str(ts or "").strip().replace(",", ".")
+    parts = cleaned.split(":")
+    if len(parts) == 3:
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    if len(parts) == 2:
+        return int(parts[0]) * 60 + float(parts[1])
+    return float(cleaned)
+
+
+def parse_chapters_from_description(description: str, total_duration: float = 0.0) -> List[Dict[str, Any]]:
+    """Extracts timestamped chapters from a YouTube description when structured chapters are absent."""
+    if not description:
+        return []
+    pattern = re.compile(
+        r"^\s*(?:[\[\(\-\*•#\d\.\)]*\s*)?(\d{1,2}:\d{2}(?::\d{2})?)(?:[\]\)]*\s*[-–—:|]*\s+)(.+?)\s*$"
+    )
+    entries = []
+    for line in description.splitlines():
+        m = pattern.match(line)
+        if not m:
+            continue
+        ts_str, title = m.group(1), m.group(2).strip(" -–—:|")
+        if not title or len(title) < 2:
+            continue
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if out.returncode == 0:
-                d = json.loads(out.stdout)
-                return {
-                    "title": d.get("title", ""),
-                    "channel": d.get("channel") or d.get("uploader") or "",
-                    "duration": float(d.get("duration") or 0),
-                    "was_live": bool(d.get("was_live")),
-                }
+            sec = parse_timestamp(ts_str)
         except Exception:
             continue
-    return {"title": "", "channel": "", "duration": 0.0, "was_live": False}
+        entries.append((sec, title))
+    if len(entries) < 2:
+        return []
+    entries.sort(key=lambda x: x[0])
+    chapters: List[Dict[str, Any]] = []
+    for idx, (start_sec, title) in enumerate(entries):
+        end_sec = entries[idx + 1][0] if idx + 1 < len(entries) else float(total_duration or (start_sec + 60.0))
+        if end_sec > start_sec:
+            chapters.append({
+                "start_time": round(start_sec, 2),
+                "end_time": round(end_sec, 2),
+                "title": title,
+            })
+    return chapters
+
+
+def parse_vtt_cues(vtt_text: str) -> List[Dict[str, Any]]:
+    """Parses VTT subtitles into deduplicated timestamped speech cues."""
+    if not vtt_text:
+        return []
+    time_re = re.compile(
+        r"(\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)"
+    )
+    raw_cues: List[Dict[str, Any]] = []
+    lines = vtt_text.splitlines()
+    i = 0
+    while i < len(lines):
+        m = time_re.search(lines[i])
+        if not m:
+            i += 1
+            continue
+        start_s = parse_timestamp(m.group(1))
+        end_s = parse_timestamp(m.group(2))
+        i += 1
+        text_parts: List[str] = []
+        while i < len(lines) and lines[i].strip():
+            cleaned_line = re.sub(r"<[^>]+>", "", lines[i]).strip()
+            cleaned_line = html.unescape(cleaned_line)
+            if cleaned_line and not cleaned_line.startswith("[") and not cleaned_line.endswith("]"):
+                text_parts.append(cleaned_line)
+            i += 1
+        cue_text = re.sub(r"\s+", " ", " ".join(text_parts)).strip()
+        if cue_text and end_s > start_s:
+            raw_cues.append({"start": round(start_s, 2), "end": round(end_s, 2), "text": cue_text})
+
+    # Deduplicate overlapping rolling lines typical of YouTube auto-generated VTTs
+    cues: List[Dict[str, Any]] = []
+    prev_tail = ""
+    for cue in raw_cues:
+        txt = cue["text"]
+        if txt == prev_tail:
+            continue
+        if prev_tail and txt.startswith(prev_tail + " "):
+            txt = txt[len(prev_tail):].strip()
+        if txt:
+            cues.append({"start": cue["start"], "end": cue["end"], "text": txt})
+            prev_tail = cue["text"]
+    return cues
+
+
+def fetch_subtitles(url, out_dir, cookies=None, proxy=None, lang="en") -> List[Dict[str, Any]]:
+    """Downloads manual or auto-generated VTT subtitles cleanly without video streams."""
+    if kind_of(url) not in ("youtube", "ytdlp"):
+        return []
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    prefix = f"sub_{uuid.uuid4().hex[:8]}"
+    tmpl = str(out_dir / f"{prefix}_%(id)s")
+    sub_langs = f"{lang}.*,{lang}" if ("," not in lang and "*" not in lang) else lang
+
+    tiers = [
+        ("ios,android_vr", False, False),
+        ("tv,web_safari", True, True),
+        ("tv,web_safari,mweb,web", False, True),
+        ("tv,web_safari,mweb,web", True, True),
+    ]
+    pattern = f"{prefix}*.vtt"
+    try:
+        for client, use_cookies, use_pot in tiers:
+            cmd = _ytdlp_base(
+                cookies=cookies if use_cookies else None,
+                proxy=proxy,
+                client=client,
+                pot=use_pot,
+                no_cookies=not use_cookies,
+            ) + [
+                "-4", "--ignore-no-formats-error", "--skip-download",
+                "--write-sub", "--write-auto-sub", "--sub-format", "vtt", "--sub-lang", sub_langs,
+                "-o", tmpl, url,
+            ]
+            try:
+                subprocess.run(cmd, capture_output=True, text=True, timeout=75)
+            except Exception:
+                continue
+            hits = sorted(out_dir.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+            if hits:
+                return parse_vtt_cues(hits[0].read_text(encoding="utf-8", errors="ignore"))
+        return []
+    finally:
+        for leftover in out_dir.glob(f"{prefix}*"):
+            try:
+                leftover.unlink()
+            except OSError:
+                pass
+
+
+def video_info(url, cookies=None, proxy=None):
+    """Metadata, chapters, description, heatmap, and duration via yt-dlp."""
+    import json
+
+    best: Optional[Dict[str, Any]] = None
+    ran_web = False
+    for client, use_cookies, use_pot in [
+        ("ios", False, False),
+        ("visionos", False, False),
+        ("tv,web_safari", True, True),
+        ("tv,web_safari,mweb,web", True, True),
+        (None, True, True),
+    ]:
+        if best and (best.get("chapters") or ran_web):
+            break
+        if use_pot:
+            ran_web = True
+        cmd = _ytdlp_base(
+            cookies=cookies if use_cookies else None, proxy=proxy, client=client, pot=use_pot, no_cookies=not use_cookies
+        ) + ["-4", "--ignore-no-formats-error", "-J", "--skip-download", url]
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if out.returncode == 0 and (out.stdout or "").strip():
+                d = json.loads(out.stdout)
+                dur = float(d.get("duration") or 0)
+                desc = d.get("description") or ""
+                chapters = d.get("chapters") or parse_chapters_from_description(desc, dur)
+                info = {
+                    "title": d.get("title", ""),
+                    "channel": d.get("channel") or d.get("uploader") or "",
+                    "duration": dur,
+                    "was_live": bool(d.get("was_live")),
+                    "description": desc,
+                    "chapters": chapters,
+                    "heatmap": d.get("heatmap") or [],
+                    "language": d.get("language") or "",
+                    "tags": d.get("tags") or [],
+                }
+                if not best or len(info["chapters"]) > len(best["chapters"]) or info["heatmap"]:
+                    best = info
+        except Exception:
+            continue
+    return best or {
+        "title": "", "channel": "", "duration": 0.0, "was_live": False,
+        "description": "", "chapters": [], "heatmap": [], "language": "", "tags": [],
+    }
 
 
 def _find_media_file(path: Path) -> Optional[Path]:
@@ -209,25 +370,18 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
         found = _find_media_file(out_path)
         return found or out_path
 
-    # YouTube: Multi-tier cascading fallback (strictly >=720p, <=1080p, aligned with gameplay-walkthrough-shorts)
-    fmt_hd = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/22/b[height>=720]/18"
+    # YouTube: Multi-tier cascading fallback (prefers 1080p/720p via tv/web_safari/mobile, falls back cleanly)
+    fmt_hd = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/22/b[height>=720]"
+    fmt_any = "bestvideo[height<=1080][height>=360]+bestaudio/best[height<=1080][height>=360]/22/18"
     tiers = [
-        # Tier 1: web,mweb with PO Token / bgutil + validated cookies
-        ("web,mweb", fmt_hd, "Tier 1: 1080p web,mweb + bgutil/cookies", True),
-        # Tier 1b: Default yt-dlp auto client + bgutil/cookies (unlocked HD on CI runners)
-        (None, fmt_hd, "Tier 1b: default client + bgutil/cookies", True),
-        # Tier 2: Default yt-dlp auto client negotiation (no cookies)
-        (None, fmt_hd, "Tier 2: auto client (no cookies)", False),
-        # Tier 3: Apple VisionOS client (no cookies)
+        ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True),
+        ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True),
+        ("web_safari", fmt_hd, "Tier 2: 1080p web_safari + bgutil (no cookies)", False),
         ("visionos", fmt_hd, "Tier 3: 1080p visionos (no cookies)", False),
-        # Tier 4: web,mweb with PO Token / bgutil (no cookies)
-        ("web,mweb", fmt_hd, "Tier 4: 1080p web,mweb + bgutil (no cookies)", False),
-        # Tier 5: iOS client (no cookies)
-        ("ios", fmt_hd, "Tier 5: 1080p ios HLS (no cookies)", False),
-        # Tier 6: Android VR (no cookies)
-        ("android_vr", fmt_hd, "Tier 6: 1080p android_vr (no cookies)", False),
-        # Tier 7: Progressive 720p format 22
-        ("android", "22/best[height>=720]/18", "Tier 7: 720p progressive (format 22)", False),
+        ("ios", fmt_hd, "Tier 4: 1080p ios HLS (no cookies)", False),
+        ("android_vr", fmt_hd, "Tier 5: 1080p android_vr (no cookies)", False),
+        ("tv,web_safari,mweb,web", fmt_any, "Tier 6: mp4 fallback tv,web_safari,mweb,web + cookies", True),
+        ("tv,web_safari,mweb,web", "18/22/best[height>=360]", "Tier 7: progressive fallback (no cookies)", False),
     ]
 
     last_err = None
@@ -285,8 +439,8 @@ def download_audio(url, out_path, cookies=None, proxy=None):
     tiers = [
         ("visionos", fmt_audio, "Tier 1: visionos audio (no cookies)", False, False),
         ("ios", "best/18/b", "Tier 2: ios audio (no cookies)", False, False),
-        ("web,mweb", fmt_audio, "Tier 3: web,mweb + bgutil audio (no cookies)", False, True),
-        ("web,mweb", fmt_audio, "Tier 4: web,mweb + bgutil/cookies audio", True, True),
+        ("tv,web_safari,mweb,web", fmt_audio, "Tier 3: tv,web_safari,mweb,web + bgutil audio (no cookies)", False, True),
+        ("tv,web_safari,mweb,web", fmt_audio, "Tier 4: tv,web_safari,mweb,web + bgutil/cookies audio", True, True),
         ("android_vr", "best/18/b", "Tier 5: android_vr audio (no cookies)", False, False),
     ]
 

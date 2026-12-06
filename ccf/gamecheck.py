@@ -55,17 +55,90 @@ OTHER_GAMES = [
     (r"helldivers", "Helldivers"),
     (r"baldur'?s\s+gate", "Baldur's Gate"),
     (r"red\s+dead", "Red Dead Redemption"),
+    (r"skyrim|elder\s+scrolls\s+(?:5|v)\b", "Skyrim"),
+    (r"spider[-\s]?man(?:\s*2|\s*miles)?", "Spider-Man"),
     (r"resident\s+evil|silent\s+hill|assassin'?s\s+creed|\bfifa\b|ea\s?fc|nba\s?2k", "another game"),
     # \b after the version digit, so "Grand Theft Auto VI" is not read as "V"
     (r"gta\s?(5|v)\b|gta\s?online|grand\s+theft\s+auto\s+(5|v|online)\b|san\s+andreas", "an older GTA"),
 ]
 
-# Evidence that the footage really is the game we claim it is. "Vice City" and
-# "Leonida" are GTA 6's own setting and show up on screen and in VOD chapters.
+# Evidence that the footage really is the game we claim it is.
 GTA_MARKERS = re.compile(
     r"\b(gta\s?6|gta\s?vi|grand\s+theft\s+auto\s+(6|vi)|vice\s+city|leonida|vice\s+beach|rockstar)\b",
     re.I,
 )
+
+GAME_PROFILES = {
+    "gta6": {
+        "label": "GTA 6",
+        "ignore_other_labels": set(),
+        "markers": GTA_MARKERS,
+    },
+    "gta5": {
+        "label": "GTA 5",
+        "ignore_other_labels": {"an older GTA"},
+        "markers": re.compile(
+            r"\b(gta\s?(5|v)|grand\s+theft\s+auto\s+(5|v|online)|los\s+santos|mount\s+chiliad|blaine\s+county|trevor|franklin|michael)\b",
+            re.I,
+        ),
+    },
+    "rdr2": {
+        "label": "Red Dead Redemption 2",
+        "ignore_other_labels": {"Red Dead Redemption"},
+        "markers": re.compile(
+            r"\b(red\s+dead(?:\s+redemption)?(?:\s*2)?|rdr\s?2|arthur\s+morgan|john\s+marston|saint\s+denis|valentine|van\s+der\s+linde|rhodes|lemoyne)\b",
+            re.I,
+        ),
+    },
+    "cyberpunk2077": {
+        "label": "Cyberpunk 2077",
+        "ignore_other_labels": {"Cyberpunk 2077"},
+        "markers": re.compile(
+            r"\b(cyberpunk(?:\s*2077)?|night\s+city|phantom\s+liberty|johnny\s+silverhand|arasaka|edgerunners|pacifica|watson|dogtown)\b",
+            re.I,
+        ),
+    },
+    "eldenring": {
+        "label": "Elden Ring",
+        "ignore_other_labels": {"Elden Ring"},
+        "markers": re.compile(
+            r"\b(elden\s+ring|shadow\s+of\s+the\s+erdtree|lands\s+between|limgrave|caelid|malenia|radahn|tarnished|grace)\b",
+            re.I,
+        ),
+    },
+    "skyrim": {
+        "label": "Skyrim",
+        "ignore_other_labels": {"Skyrim"},
+        "markers": re.compile(
+            r"\b(skyrim|elder\s+scrolls\s+(?:5|v)|dragonborn|whiterun|solitude|tamriel|daedric|dwemer|blackreach)\b",
+            re.I,
+        ),
+    },
+    "spiderman": {
+        "label": "Spider-Man",
+        "ignore_other_labels": {"Spider-Man"},
+        "markers": re.compile(
+            r"\b(spider[-\s]?man(?:\s*2)?|peter\s+parker|miles\s+morales|insomniac|symbiote|oscorp|venom|daily\s+bugle)\b",
+            re.I,
+        ),
+    },
+}
+
+
+def resolve_game_profile(expected_game: str = "gta6") -> dict:
+    """Normalizes game names/aliases to a verification profile (defaults to GTA 6)."""
+    key = re.sub(r"[^a-z0-9]", "", (expected_game or "gta6").lower())
+    aliases = {
+        "gta6": "gta6", "gtavi": "gta6", "grandtheftauto6": "gta6", "grandtheftautovi": "gta6",
+        "gta5": "gta5", "gtav": "gta5", "grandtheftauto5": "gta5", "grandtheftautov": "gta5",
+        "rdr2": "rdr2", "reddeadredemption2": "rdr2", "reddead2": "rdr2",
+        "cyberpunk": "cyberpunk2077", "cyberpunk2077": "cyberpunk2077",
+        "eldenring": "eldenring",
+        "skyrim": "skyrim", "elderscrollsv": "skyrim", "elderscrolls5": "skyrim",
+        "spiderman": "spiderman", "spiderman2": "spiderman", "marvelsspiderman": "spiderman",
+    }
+    canonical = aliases.get(key, "gta6")
+    return GAME_PROFILES[canonical]
 
 
 def can_read_screen_text() -> bool:
@@ -140,32 +213,38 @@ def screen_text(video_path, frames: int = 8) -> str:
 
 
 def classify(meta_text: str = "", on_screen: str = "", ocr_available: bool = True,
-             require_screen_text: bool = False):
+             require_screen_text: bool = False, expected_game: str = "gta6"):
     """Decide from evidence alone. Returns (ok, reason).
 
     Pure function: no ffmpeg, no OCR, no network - so it can be unit tested.
     """
+    profile = resolve_game_profile(expected_game)
+    label = profile["label"]
+    ignored = profile["ignore_other_labels"]
     blob = f"{meta_text or ''}\n{on_screen or ''}"
-    for pattern, label in OTHER_GAMES:
+    for pattern, other_label in OTHER_GAMES:
+        if other_label in ignored:
+            continue
         match = re.search(pattern, blob, re.I)
         if match:
-            return False, f"footage is {label}, not {GAME_LABEL} (matched {match.group(0)!r})"
+            return False, f"footage is {other_label}, not {label} (matched {match.group(0)!r})"
 
-    on_screen_hit = GTA_MARKERS.search(on_screen or "")
-    meta_hit = GTA_MARKERS.search(meta_text or "")
+    markers = profile["markers"]
+    on_screen_hit = markers.search(on_screen or "")
+    meta_hit = markers.search(meta_text or "")
 
     if on_screen_hit:
         return True, f"confirmed on screen ({on_screen_hit.group(0)!r})"
     if require_screen_text:
         if not ocr_available:
             return False, "on-screen check unavailable, and this source needs it"
-        return False, f"no {GAME_LABEL} marker on screen"
+        return False, f"no {label} marker on screen"
     if meta_hit:
-        return True, f"source metadata names {GAME_LABEL} ({meta_hit.group(0)!r}) and no other game"
-    return False, f"could not confirm {GAME_LABEL} footage"
+        return True, f"source metadata names {label} ({meta_hit.group(0)!r}) and no other game"
+    return False, f"could not confirm {label} footage"
 
 
-def verify_clip(video_path, require_screen_text: bool = False):
+def verify_clip(video_path, require_screen_text: bool = False, expected_game: str = "gta6"):
     """(ok, reason) for a downloaded clip. Fail-closed."""
     path = Path(video_path)
     if not path.is_file() or path.stat().st_size < 1000:
@@ -176,5 +255,6 @@ def verify_clip(video_path, require_screen_text: bool = False):
         screen_text(path) if available else "",
         ocr_available=available,
         require_screen_text=require_screen_text,
+        expected_game=expected_game,
     )
     return ok, reason

@@ -396,36 +396,34 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertIn("SECRET", content)
             self.assertIn("Cap", content)
 
-    def test_viceprint_topics_and_discovery_filter(self):
+    def test_viceprint_easter_egg_games_and_discovery_filter(self):
         from ccf import viceprint
-        self.assertGreaterEqual(len(viceprint.VICEPRINT_TOPICS), 5)
-        for topic in viceprint.VICEPRINT_TOPICS:
-            self.assertNotIn("grand theft clipper", topic["script"].lower())
-            self.assertNotIn("grandtheftclipper", topic["script"].lower())
+        self.assertGreaterEqual(len(viceprint.VICEPRINT_GAMES), 7)
+        self.assertEqual(viceprint.VICEPRINT_TOPICS, [])
 
-        top = viceprint.pick_topic()
-        self.assertTrue(top["title"].startswith("Get STRONGER FAST in GTA 6"))
-        self.assertIn("tags", top)
-
-        rotated = viceprint.pick_topic(history_records=[{"title": top["title"]}])
-        self.assertNotEqual(rotated["id"], top["id"])
-
-        # Discovery filter accepts GTA 6 secrets/tips & rejects trailers/GTA 5
+        # Multi-game Easter-egg filter accepts popular games' secrets & rejects trailers/news/non-English
+        self.assertTrue(viceprint.is_viceprint_candidate("10 SECRET DETAILS You Missed in GTA 5"))
+        self.assertTrue(viceprint.is_viceprint_candidate("Creepy Easter Eggs Hidden in Red Dead Redemption 2"))
+        self.assertTrue(viceprint.is_viceprint_candidate("Cyberpunk 2077 Hidden Details in Night City"))
+        self.assertTrue(viceprint.is_viceprint_candidate("Elden Ring Secrets Nobody Found Yet"))
         self.assertTrue(viceprint.is_viceprint_candidate("10 SECRET DETAILS You Missed in GTA 6"))
-        self.assertTrue(viceprint.is_viceprint_candidate("Get Stronger Fast in GTA 6 Tips and Tricks"))
         self.assertFalse(viceprint.is_viceprint_candidate("GTA 6 Trailer 2 Official Breakdown & Release Date"))
-        self.assertFalse(viceprint.is_viceprint_candidate("GTA 5 Secret Workout Trick"))
+        self.assertFalse(viceprint.is_viceprint_candidate("Top 10 Weapons in Skyrim"))  # lacks Easter egg/secret signal
+        self.assertFalse(viceprint.is_viceprint_candidate("Secretos Ocultos en GTA 5 (Español)"))
 
-    def test_viceprint_twitch_filter_and_gta6_exclusive(self):
+    def test_viceprint_twitch_filter_and_game_rotation(self):
         from unittest.mock import patch
         from ccf import viceprint
-        # Must reject variety react/vs/trailer titles and non-GTA6 titles
+        # Rejects RP/reacts/variety streams; accepts actual game Easter-egg hunts
         self.assertFalse(viceprint.is_viceprint_twitch_candidate("KAI VS SPEED: FIRST TO MAKE A MILLION DOLLARS IN GTA 6", strict_gameplay=False))
         self.assertFalse(viceprint.is_viceprint_twitch_candidate("Reacting to GTA 6 Trailer!", strict_gameplay=False))
         self.assertFalse(viceprint.is_viceprint_twitch_candidate("GTA V RP Chaos Gameplay", strict_gameplay=False))
-        self.assertTrue(viceprint.is_viceprint_twitch_candidate("GTA 6 Full Playthrough Story Mode 100%", strict_gameplay=True))
+        self.assertTrue(viceprint.is_viceprint_twitch_candidate("Red Dead Redemption 2 Easter Egg Hunt!", strict_gameplay=True))
 
-        # Verify discover_viceprint_candidates strictly queries Grand Theft Auto VI (never GTA V)
+        # Query rotation deprioritizes the game from the most recent upload so every Short isn't the same game
+        queries = viceprint._ordered_queries(history_records=[{"title": "Ghost Secret in GTA 5 #Shorts #GTA5"}])
+        self.assertFalse(queries[0].startswith("gta 5"))
+
         seen_games = []
         def fake_twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
             seen_games.append(game_name)
@@ -433,24 +431,46 @@ class TestChatClipFinder(unittest.TestCase):
         with patch("ccf.discover._ytdlp_flat", return_value=[]), \
              patch("ccf.discover.twitch_top", side_effect=fake_twitch_top):
             viceprint.discover_viceprint_candidates(count=5)
-        self.assertEqual(seen_games, ["Grand Theft Auto VI"])
+        self.assertIn("Grand Theft Auto V", seen_games)
+        self.assertIn("Red Dead Redemption 2", seen_games)
 
-    def test_viceprint_path_a_density_gate_and_segments(self):
+    def test_viceprint_path_a_density_gate_and_egg_windows(self):
         import auto_clips
         from ccf import viceprint
 
-        # 37 sparse words over 52s (Avengers trailer bug) MUST return False -> forces Path B narration
+        # 37 sparse words over 52s (trailer bug) MUST return False -> forces Path B grounded narration
         sparse_words = [{"w": f"W{i}", "s": i * 1.4, "e": i * 1.4 + 0.3} for i in range(37)]
         self.assertFalse(auto_clips._is_dense_guide_speech(sparse_words, 52.5))
+
+        # Conversational ~68 WPM Easter-egg creator explanation with dramatic pause returns True (keeps creator voice)
+        explainer_words = [{"w": f"Word{i}", "s": 1.0 + i * 0.85, "e": 1.0 + i * 0.85 + 0.5} for i in range(56)]
+        self.assertTrue(auto_clips._is_dense_guide_speech(explainer_words, 52.0))
 
         # Continuous ~150 WPM guide narration returns True
         dense_words = [{"w": f"W{i}", "s": 0.2 + i * 0.4, "e": 0.2 + i * 0.4 + 0.35} for i in range(120)]
         self.assertTrue(auto_clips._is_dense_guide_speech(dense_words, 50.0))
 
-        # Multi-burst planner spreads timestamps deep inside VOD (skipping early stream intros)
-        segs = viceprint.pick_best_segments(14400.0, n_segments=4, seg_len=16.0)
-        self.assertGreaterEqual(len(segs), 4)
-        self.assertTrue(all(s >= 3000.0 for s, _e in segs))
+        # Chapter-locked window skips Intro/Sponsor and isolates ONE Easter-egg chapter + its exact VTT cues
+        info = {
+            "duration": 300.0,
+            "chapters": [
+                {"start_time": 0.0, "end_time": 35.0, "title": "Intro & Sponsor"},
+                {"start_time": 35.0, "end_time": 80.0, "title": "3. Ghost on Mount Gordo Easter Egg"},
+                {"start_time": 80.0, "end_time": 120.0, "title": "Outro"},
+            ],
+        }
+        cues = [
+            {"start": 5.0, "end": 12.0, "text": "Thanks to today's sponsor"},
+            {"start": 38.0, "end": 44.0, "text": "Climb Mount Gordo before midnight to spot the ghost"},
+            {"start": 45.0, "end": 52.0, "text": "Notice the blood message Jock written right beside her"},
+        ]
+        win = viceprint.pick_best_egg_window(info, cues)
+        self.assertEqual(win["source"], "chapter")
+        self.assertIn("Ghost on Mount Gordo", win["chapter_title"])
+        self.assertGreaterEqual(win["start_s"], 35.0)
+        self.assertLessEqual(win["end_s"], 80.0)
+        self.assertEqual(len(win["window_cues"]), 2)
+        self.assertNotIn("sponsor", win["spoken_summary"].lower())
 
     def test_viceprint_validation_strips_trailers_and_centered_cams(self):
         from unittest.mock import patch
@@ -537,59 +557,64 @@ class TestChatClipFinder(unittest.TestCase):
         )
 
         grounded = viceprint.build_grounded_narration(
-            "GTA 6 Vice City Police Chase [Part 4] on the !vods channel #Shorts #GTA6",
-            channel_name="ViceStreamer",
-            transcript_words=[{"w": "NO"}, {"w": "WAY"}, {"w": "LOOK"}, {"w": "AT"}, {"w": "THAT"}, {"w": "CHASE"}, {"w": "RIGHT"}, {"w": "NOW"}],
-            n_bursts=4,
+            "15 Crazy Secrets in Red Dead Redemption 2 #Shorts",
+            chapter_title="2. The Vampire of Saint Denis",
+            window_cues=[{"start": 10.0, "end": 16.0, "text": "Follow the five mysterious writings across Saint Denis alleys at midnight"}],
             is_muted=False,
         )
-        self.assertIn("Vice City Police Chase", grounded["title"])
-        self.assertNotIn("!vods", grounded["title"].lower())
-        self.assertNotIn("#", grounded["script"])
-        self.assertNotIn("!vods", grounded["script"].lower())
-        self.assertIn("ViceStreamer", grounded["script"])
-        self.assertIn("No way look at that chase right now", grounded["script"])
+        self.assertIn("Vampire of Saint Denis", grounded["title"])
+        self.assertIn("#RedDeadRedemption2", grounded["title"])
+        self.assertNotIn("#GTA6", grounded["title"])
+        self.assertIn("Red Dead Redemption 2", grounded["script"])
+        self.assertIn("Saint Denis alleys", grounded["script"])
         self.assertNotIn("predator snake", grounded["script"].lower())
 
-        # Profanity and muted Twitch voice lines must never be echoed into spoken narration
+        # Whisper ALL-CAPS input normalizes to natural mixed case without echoing profanity or muted audio
+        whisper_norm = viceprint.build_grounded_narration(
+            "GTA 6 Mount Kalaga UFO Mystery [Part 4] on the !vods channel",
+            transcript_words=[{"w": "NO"}, {"w": "WAY"}, {"w": "LOOK"}, {"w": "AT"}, {"w": "THAT"}, {"w": "UFO"}, {"w": "RIGHT"}, {"w": "NOW"}],
+            is_muted=False,
+        )
+        self.assertIn("No way look at that ufo right now", whisper_norm["script"])
+
         clean_muted = viceprint.build_grounded_narration(
-            "GTA VI Stream",
+            "GTA 6 Secret UFO",
             transcript_words=[{"w": "WE"}, {"w": "WANNA"}, {"w": "FUCKING"}, {"w": "GO"}, {"w": "NOW"}, {"w": "OK"}, {"w": "YES"}, {"w": "BOOM"}],
-            n_bursts=4,
             is_muted=True,
         )
         self.assertNotIn("fuck", clean_muted["script"].lower())
-        self.assertNotIn("hear them react", clean_muted["script"].lower())
 
-    def test_viceprint_preserves_twitch_backups_and_blocks_spam_titles(self):
+    def test_viceprint_preserves_twitch_backups_and_blocks_mismatched_listicles(self):
         from unittest.mock import patch
         from ccf import discover, viceprint
 
         self.assertFalse(discover.is_gta6_gameplay("Granny Live #shorts #gta6", "gta6"))
-        yt_entries = [{"id": f"ytvid{i:06d}", "title": f"GTA 6 Secret Details #{i}", "view_count": 900000 - i * 1000, "duration": 600} for i in range(12)]
-        tw_entries = [{"id": "tw:1234567", "url": "https://www.twitch.tv/videos/1234567", "title": "GTA 6 Full Playthrough Story Mode", "channel": "Streamer", "views": 2000, "duration": 7200, "live_status": "was_live", "platform": "twitch", "gameplay_hint": True}]
+        yt_entries = [{"id": f"ytvid{i:06d}", "title": f"GTA 5 Secret Details #{i}", "view_count": 900000 - i * 1000, "duration": 600} for i in range(12)]
+        tw_entries = [{"id": "tw:1234567", "url": "https://www.twitch.tv/videos/1234567", "title": "RDR2 Secret Easter Egg Hunt", "channel": "Explorer", "views": 2000, "duration": 7200, "live_status": "was_live", "platform": "twitch"}]
         with patch("ccf.discover._ytdlp_flat", return_value=yt_entries), \
              patch("ccf.discover.twitch_top", return_value=tw_entries):
             cands = viceprint.discover_viceprint_candidates(count=12)
         self.assertEqual(len(cands), 12)
         self.assertTrue(any(c.get("platform") == "twitch" for c in cands))
 
-        # Tight cam detection bounds corner facecams accurately without Mode-A width inflation
-        single_grounded = viceprint.build_grounded_narration("GTA VI Stream", n_bursts=1, is_muted=True)
-        self.assertNotIn("2 standout", single_grounded["script"])
-
-        # Relaxed GTA 6 Twitch backups remain queued behind strict gameplay VODs and reserve up to 10 slots
-        tw_multi = [
-            {"id": f"tw:{i}", "url": f"https://www.twitch.tv/videos/{i}",
-             "title": "GTA 6 Full Playthrough" if i < 2 else f"GTA 6 Free Roam #{i}",
-             "channel": f"S{i}", "views": 3000 - i * 100, "duration": 7200, "live_status": "was_live", "platform": "twitch"}
-            for i in range(7)
-        ]
-        with patch("ccf.discover._ytdlp_flat", return_value=yt_entries), \
-             patch("ccf.discover.twitch_top", return_value=tw_multi):
-            cands16 = viceprint.discover_viceprint_candidates(count=16)
-        self.assertEqual(len(cands16), 16)
-        self.assertEqual(sum(1 for c in cands16 if c.get("platform") == "twitch"), 7)
+        # Silent unchaptered compilation WITHOUT VTT cues or Whisper words must NOT invent mismatched voiceover!
+        self.assertFalse(
+            viceprint.has_grounded_egg_context(
+                chapter_title="",
+                window_cues=[],
+                whisper_words=[],
+                source_title="15 Easter Eggs You Missed in Elden Ring",
+            )
+        )
+        # Single-secret title OR chapter title OR VTT cues passes groundedness gate
+        self.assertTrue(
+            viceprint.has_grounded_egg_context(
+                chapter_title="3. Secret Invisible Wall in Volcano Manor",
+                window_cues=[],
+                whisper_words=[],
+                source_title="15 Easter Eggs in Elden Ring",
+            )
+        )
 
     def test_fetch_chat_forwards_custom_timeout(self):
         from unittest.mock import patch
@@ -599,36 +624,35 @@ class TestChatClipFinder(unittest.TestCase):
             sources.fetch_chat("https://www.twitch.tv/videos/1234567", tmpdir, timeout=45)
         self.assertEqual(mock_run.call_args.kwargs.get("timeout"), 45)
 
-    def test_viceprint_strips_vod_dates_avoids_duplicate_title_and_aborts_webcam_vod(self):
+    def test_viceprint_strips_vod_dates_parses_vtt_and_aborts_webcam_vod(self):
         from unittest.mock import patch
         import auto_clips
-        from ccf import discover, viceprint
+        from ccf import sources, viceprint
 
         self.assertEqual(
-            viceprint._clean_speakable_title("Grand Theft Auto VI - 4th December 2026"),
-            "GTA 6 Gameplay Highlights",
+            viceprint._clean_speakable_title("Grand Theft Auto VI - 4th December 2026", game_label="GTA 6"),
+            "GTA 6 Hidden Secret",
         )
-        titled = viceprint._clean_viceprint_title("Grand Theft Auto VI - Vice City Heist")
-        self.assertNotIn("GTA 6 Showcase:", titled)
+        titled = viceprint._clean_viceprint_title("2. The Vampire of Saint Denis", game_key="rdr2")
+        self.assertIn("Vampire of Saint Denis", titled)
+        self.assertIn("#RedDeadRedemption2", titled)
 
-        # Reserve up to 10 Twitch candidates when count=20
-        yt_entries = [{"id": f"ytvid{i:06d}", "title": f"GTA 6 Secret Details #{i}", "view_count": 900000 - i * 1000, "duration": 600} for i in range(15)]
-        tw_entries = [
-            {"id": f"tw:{i}", "url": f"https://www.twitch.tv/videos/{i}",
-             "title": f"GTA 6 Free Roam No Cam #{i}", "channel": f"S{i}", "views": 3000 - i * 100,
-             "duration": 7200, "live_status": "was_live", "platform": "twitch"}
-            for i in range(12)
-        ]
-        with patch("ccf.discover._ytdlp_flat", return_value=yt_entries), \
-             patch("ccf.discover.twitch_top", return_value=tw_entries):
-            cands20 = viceprint.discover_viceprint_candidates(count=20)
-        self.assertEqual(len(cands20), 20)
-        self.assertEqual(sum(1 for c in cands20 if c.get("platform") == "twitch"), 10)
+        # Rolling YouTube VTT parser strips tags & overlapping duplicates cleanly
+        sample_vtt = (
+            "WEBVTT\n\n"
+            "00:00:05.000 --> 00:00:08.000\n"
+            "<c>Look behind the waterfall</c>\n\n"
+            "00:00:08.000 --> 00:00:11.000\n"
+            "Look behind the waterfall for a secret cave\n"
+        )
+        cues = sources.parse_vtt_cues(sample_vtt)
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[1]["text"], "for a secret cave")
 
         # Streamer with 1 accidental dark pass followed by 2 webcam bursts MUST abort cleanly
         with tempfile.TemporaryDirectory() as tmpdir:
             td = Path(tmpdir)
-            cand = [{"id": "tw:999", "url": "https://www.twitch.tv/videos/999", "title": "GTA 6 Stream", "channel": "CamStreamer", "duration": 7200, "platform": "twitch"}]
+            cand = [{"id": "tw:999", "url": "https://www.twitch.tv/videos/999", "title": "GTA 5 Secret Hunt", "channel": "CamStreamer", "duration": 7200, "platform": "twitch", "game": "gta5"}]
             def fake_dl(url, s, e, out_p, **kw):
                 Path(out_p).write_bytes(b"fake")
                 return Path(out_p)
@@ -661,29 +685,27 @@ class TestChatClipFinder(unittest.TestCase):
         import auto_clips
         from ccf import viceprint
 
-        # Upgraded narration should be ~95+ words, free of generic AI filler, and build rich SEO tags
         res = viceprint.build_grounded_narration(
-            "GTA 6 EN 2055 !!",
-            channel_name="whitemask2055",
-            n_bursts=4,
-            is_muted=True,
-            history_records=[{"title": "GTA 6 Vice City Chaos Escalated Fast! #Shorts #GTA6"}],
+            "Cyberpunk 2077 EN 2055 !!",
+            chapter_title="Skippy Talking Gun Secret",
+            window_cues=[{"start": 20.0, "end": 30.0, "text": "Walk into the Vista del Rey alley behind the dumpster to unlock the talking AI pistol."}],
+            is_muted=False,
         )
         self.assertNotIn("2055", res["title"])
-        self.assertNotIn("without any filler", res["script"].lower())
-        self.assertGreaterEqual(len(res["script"].split()), 85)
+        self.assertIn("#Cyberpunk2077", res["title"])
+        self.assertIn("talking AI pistol", res["script"])
         self.assertGreaterEqual(len(res["tags"]), 12)
 
-        # Single surviving 16s burst from a multi-window VOD must be rejected (no 15s single-clip loops)
+        # Single surviving 16s burst from a multi-window VOD must be rejected
         with tempfile.TemporaryDirectory() as tmpdir:
             td = Path(tmpdir)
-            cand = [{"id": "tw:777", "url": "https://www.twitch.tv/videos/777", "title": "GTA 6 Gameplay", "channel": "Runner", "duration": 7200, "platform": "twitch"}]
+            cand = [{"id": "tw:777", "url": "https://www.twitch.tv/videos/777", "title": "GTA 5 Secret Hunt", "channel": "Runner", "duration": 7200, "platform": "twitch", "game": "gta5"}]
             def fake_dl(url, s, e, out_p, **kw):
                 Path(out_p).write_bytes(b"fake")
                 return Path(out_p)
             verdicts = [
                 (True, "ok", (0, 0, 1920, 1080)),
-                (False, "could not confirm GTA 6 footage", None),
+                (False, "could not confirm GTA 5 footage", None),
                 (False, "opens on a black frame", None),
                 (False, "ultrawide cinema letterbox", None),
             ]
@@ -703,6 +725,8 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertIn("--add-metadata", inspect.getsource(sources.download_section))
         self.assertIn("aformat=channel_layouts=stereo", inspect.getsource(viceprint.mix_viceprint_audio))
         self.assertIn("retries", inspect.getsource(viceprint.synthesize_narration))
+        self.assertIn("cut_sec <= 0", inspect.getsource(viceprint.build_viceprint_jumpcuts))
+        self.assertIn("tv,web_safari", inspect.getsource(sources.download_section))
 
     def test_corner_overlay_detects_sliver_overlapping_square(self):
         from unittest.mock import patch

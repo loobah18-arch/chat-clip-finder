@@ -64,6 +64,21 @@ class TestClassify(unittest.TestCase):
         ok, _ = classify("Vice City beach at night", "")
         self.assertTrue(ok)
 
+    def test_multi_game_verification_for_viceprint_easter_eggs(self):
+        # Accept valid metadata/HUD for target Easter-egg games
+        ok_rdr2, _ = classify("title: RDR2 Saint Denis Vampire Secret", "", expected_game="rdr2")
+        self.assertTrue(ok_rdr2)
+        ok_gta5, _ = classify("title: GTA 5 Mount Chiliad UFO", "", expected_game="gta5")
+        self.assertTrue(ok_gta5)
+        ok_cp, _ = classify("", "NIGHT CITY - ARASAKA TOWER", expected_game="cyberpunk2077")
+        self.assertTrue(ok_cp)
+        ok_er, _ = classify("title: Elden Ring Hidden Path in Limgrave", "", expected_game="eldenring")
+        self.assertTrue(ok_er)
+        # Still cross-veto mismatched games even in multi-game mode
+        ok_bad, reason = classify("title: Minecraft Secret House", "", expected_game="rdr2")
+        self.assertFalse(ok_bad)
+        self.assertIn("Minecraft", reason)
+
 
 if __name__ == "__main__":
     unittest.main()

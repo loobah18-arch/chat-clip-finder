@@ -45,10 +45,6 @@ def find_cookies(explicit=None):
     return found[0] if found else None
 
 
-def _warp_proxy():
-    return (os.environ.get("WARP_PROXY") or "").strip() or None
-
-
 def _subprocess_env(use_proxy: Optional[str] = None):
     env = os.environ.copy()
     existing_no = env.get("NO_PROXY", "")
@@ -247,25 +243,18 @@ def fetch_subtitles(url, out_dir, cookies=None, proxy=None, lang="en") -> List[D
     tmpl = str(out_dir / f"{prefix}_%(id)s")
     sub_langs = f"{lang}.*,{lang}" if ("," not in lang and "*" not in lang) else lang
 
-    warp = None if proxy else _warp_proxy()
-    tiers: List[tuple] = []
-    if warp:
-        tiers.extend([
-            ("ios,android_vr", False, False, warp),
-            ("tv,web_safari,mweb,web", False, True, warp),
-        ])
-    tiers.extend([
-        ("ios,android_vr", False, False, proxy),
-        ("tv,web_safari", True, True, warp or proxy),
-        ("tv,web_safari,mweb,web", False, True, proxy),
-        ("tv,web_safari,mweb,web", True, True, proxy),
-    ])
+    tiers = [
+        ("ios,android_vr", False, False),
+        ("tv,web_safari", True, True),
+        ("tv,web_safari,mweb,web", False, True),
+        ("tv,web_safari,mweb,web", True, True),
+    ]
     pattern = f"{prefix}*.vtt"
     try:
-        for client, use_cookies, use_pot, pxy in tiers:
+        for client, use_cookies, use_pot in tiers:
             cmd = _ytdlp_base(
                 cookies=cookies if use_cookies else None,
-                proxy=pxy,
+                proxy=proxy,
                 client=client,
                 pot=use_pot,
                 no_cookies=not use_cookies,
@@ -275,7 +264,7 @@ def fetch_subtitles(url, out_dir, cookies=None, proxy=None, lang="en") -> List[D
                 "-o", tmpl, url,
             ]
             try:
-                subprocess.run(cmd, capture_output=True, text=True, timeout=75, env=_subprocess_env(pxy))
+                subprocess.run(cmd, capture_output=True, text=True, timeout=75, env=_subprocess_env(proxy))
             except Exception:
                 continue
             hits = sorted(out_dir.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -294,36 +283,29 @@ def video_info(url, cookies=None, proxy=None):
     """Metadata, chapters, description, heatmap, and duration via yt-dlp."""
     import json
 
-    warp = None if proxy else _warp_proxy()
-    attempts: List[tuple] = []
-    if warp:
-        attempts.extend([
-            ("ios", False, False, warp),
-            ("tv,web_safari,mweb,web", False, True, warp),
-        ])
-    attempts.extend([
-        ("ios", False, False, proxy),
-        ("visionos", False, False, proxy),
-        ("tv,web_safari", True, True, warp or proxy),
-        ("tv,web_safari,mweb,web", True, True, proxy),
-        (None, False, False, proxy),
-    ])
+    attempts = [
+        ("ios", False, False),
+        ("visionos", False, False),
+        ("tv,web_safari", True, True),
+        ("tv,web_safari,mweb,web", True, True),
+        (None, False, False),
+    ]
     best: Optional[Dict[str, Any]] = None
     ran_web = False
-    for client, use_cookies, use_pot, pxy in attempts:
+    for client, use_cookies, use_pot in attempts:
         if best and (best.get("chapters") or ran_web):
             break
         if use_pot:
             ran_web = True
         cmd = _ytdlp_base(
             cookies=cookies if use_cookies else None,
-            proxy=pxy,
+            proxy=proxy,
             client=client,
             pot=use_pot,
             no_cookies=not use_cookies,
         ) + ["-4", "--ignore-no-formats-error", "-J", "--skip-download", url]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=_subprocess_env(pxy))
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=_subprocess_env(proxy))
             if out.returncode == 0 and (out.stdout or "").strip():
                 d = json.loads(out.stdout)
                 dur = float(d.get("duration") or 0)
@@ -405,38 +387,28 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
         found = _find_media_file(out_path)
         return found or out_path
 
-    # YouTube: Multi-tier cascading fallback (fast non-stalling WARP tiers first, then direct/cookies)
+    # YouTube: Multi-tier cascading fallback (prefers 1080p/720p via tv/web_safari/mobile, falls back cleanly)
     fmt_hd = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/22/b[height>=720]"
     fmt_any = "bestvideo[height<=1080][height>=360]+bestaudio/best[height<=1080][height>=360]/22/18"
-    warp = None if proxy else _warp_proxy()
-    tiers: List[tuple] = []
-    if warp:
-        tiers.extend([
-            ("visionos", fmt_hd, "WARP Tier 1: 1080p visionos (no cookies)", False, warp),
-            ("android_vr", fmt_hd, "WARP Tier 2: 1080p android_vr (no cookies)", False, warp),
-            ("web", fmt_hd, "WARP Tier 3: 1080p web + bgutil (no cookies)", False, warp),
-            ("ios", fmt_any, "WARP Tier 4: mp4/HLS ios (no cookies)", False, warp),
-            ("visionos,android_vr,ios", fmt_any, "WARP Tier 5: mobile mp4 fallback (no cookies)", False, warp),
-            ("web,tv", fmt_any, "WARP Tier 6: web,tv + bgutil fallback (no cookies)", False, warp),
-        ])
-    tiers.extend([
-        ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True, proxy),
-        ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True, proxy),
-        ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False, proxy),
-        ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False, proxy),
-        ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False, proxy),
-        ("tv,web_safari,mweb,web", fmt_any, "Tier 5: mp4 fallback tv,web_safari,mweb,web + cookies", True, proxy),
-        ("web_safari", fmt_any, "Tier 6: web_safari + bgutil fallback (no cookies)", False, proxy),
-    ])
+    tiers = [
+        ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True),
+        ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True),
+        ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False),
+        ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False),
+        ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False),
+        ("tv,web_safari,mweb,web", fmt_any, "Tier 5: mp4 fallback tv,web_safari,mweb,web + cookies", True),
+        ("web_safari", fmt_any, "Tier 6: web_safari + bgutil fallback (no cookies)", False),
+    ]
 
     last_err = None
     section_arg = f"*{hms(start)}-{hms(end)}"
-    for client, fmt, label, use_cookies, tier_proxy in tiers:
+    eff_proxy = proxy or os.environ.get("YOUTUBE_PROXY")
+    for client, fmt, label, use_cookies in tiers:
         try:
             print(f"   🔄 Attempting segment download via {label}...", flush=True)
             cmd = _ytdlp_base(
                 cookies=cookies if use_cookies else None,
-                proxy=tier_proxy,
+                proxy=eff_proxy,
                 client=client,
                 pot=True,
                 no_cookies=not use_cookies
@@ -449,7 +421,7 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
                 "-o", str(out_path),
                 url
             ]
-            _run(cmd, f"segment download ({client})", timeout=90, env=_subprocess_env(tier_proxy))
+            _run(cmd, f"segment download ({client})", timeout=90, env=_subprocess_env(eff_proxy))
             found = _find_media_file(out_path)
             if found:
                 print(f"   ✅ Segment downloaded successfully via {client}", flush=True)

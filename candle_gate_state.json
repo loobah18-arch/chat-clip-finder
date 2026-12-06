@@ -14,10 +14,10 @@
       "can_upload": true,
       "requires_spacing_sleep": false,
       "spacing_sleep_seconds": 0,
-      "elapsed_hours": 73.34,
+      "elapsed_hours": 23.99,
       "min_spacing_hours": 20.0,
       "remaining_hours": 0.0,
-      "recommendation": "\u2705 20-Hour Spacing Cleared: Active video has been up for 73.3h (>= 20h). Evaluating performance under Layer 1 & Layer 2."
+      "recommendation": "\u2705 20-Hour Spacing Cleared: Active video has been up for 24.0h (>= 20h). Evaluating performance under Layer 1 & Layer 2."
     },
     "layer1": {
       "layer": 1,
@@ -26,23 +26,23 @@
       "requires_timer": false,
       "timer_seconds": 3600,
       "total_views": 2,
-      "elapsed_hours": 73.34,
+      "elapsed_hours": 23.99,
       "threshold_views": 2000,
       "window_hours": 24.0,
-      "is_early_window": false,
+      "is_early_window": true,
       "has_early_momentum": false,
       "is_near_threshold": false,
-      "recommendation": "Video is past the initial 24h window (73.3h elapsed). Layer 1 passed; evaluating under Layer 2."
+      "recommendation": "Video has 2 views in 24.0h (< 2,000 threshold). Layer 1 cleared; evaluating under Layer 2."
     },
     "layer2": {
       "decision": "UPLOAD_CLEARED",
       "can_upload": true,
-      "consecutive_hours_below": 5,
+      "consecutive_hours_below": 6,
       "required_hours": 24,
       "threshold": 2500,
       "current_hourly_rate": 0,
       "peak_hourly_rate": 0,
-      "total_candles": 5,
+      "total_candles": 6,
       "recommendation": "Active Short velocity (0 views/hr, peak: 0/hr) is below 2,500 views/hr threshold. Cleared to upload next video."
     }
   },
@@ -51,14 +51,15 @@
     0,
     0,
     0,
+    0,
     0
   ],
   "last_snapshot": {
-    "video_id": "UPWl4HPpsco",
-    "title": "The CREEPIEST Secret in GTA 6! (Snake Mystery) #Shorts #GTA6",
+    "video_id": "-IDdkKH766s",
+    "title": "GTA 6 EN 2055 !! #Shorts #GTA6",
     "total_views": 2,
-    "timestamp": "2026-12-05T18:00:00.587466+00:00",
+    "timestamp": "2026-12-06T18:00:02.226961+00:00",
     "hourly_velocity": 0,
-    "elapsed_hours": 73.34
+    "elapsed_hours": 23.99
   }
 }

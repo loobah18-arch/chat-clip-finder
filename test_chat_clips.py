@@ -830,6 +830,18 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertFalse(ok3, "Blurred photo-mode overlay must be rejected")
             self.assertIn("blurred pause/photo-mode", reason3)
 
+            # Save/Load cursor menu (>75% static backdrop while one cursor highlight row moves) must reject
+            saveload_frames = []
+            for k in range(8):
+                f = np.full((720, 1280, 3), (150, 110, 135), dtype=np.uint8)
+                y0 = 150 + k * 45
+                f[y0:y0 + 55, 160:720] = (240, 240, 245)
+                saveload_frames.append(f)
+            with patch("cv2.VideoCapture", return_value=FakeCap(saveload_frames)):
+                ok4, reason4 = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
+            self.assertFalse(ok4, "Static Save/Load cursor menu must be rejected")
+            self.assertIn("frozen", reason4)
+
 
 if __name__ == "__main__":
     unittest.main()

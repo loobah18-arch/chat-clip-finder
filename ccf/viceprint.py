@@ -995,6 +995,14 @@ def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int
     if dark_flat_rows >= 4 and mean_top_diff <= 3.0:
         return False, f"pause/map menu screen detected (top_diff {mean_top_diff:.2f}, bar_rows={dark_flat_rows})"
 
+    # Reject cursor-driven menus (Save/Load, Settings, Shop) where >75% of pixels stay frozen despite cursor motion
+    static_shares = sorted(
+        float((np.abs(a[25:165, :] - b[25:165, :]) <= 3.0).mean())
+        for a, b in zip(samples_hi, samples_hi[1:])
+    )
+    if static_shares[len(static_shares) // 2] >= 0.75:
+        return False, f"static UI/menu backdrop detected ({static_shares[len(static_shares) // 2]*100:.0f}% frozen pixels)"
+
     # Detect blurred pause/photo-mode overlays (real 3D gameplay ~200-3000 Laplacian variance vs <10 in blur menus)
     blur_laps = sorted(float(cv2.Laplacian(s[50:155, 30:170], cv2.CV_32F).var()) for s in samples_hi)
     median_lap = blur_laps[len(blur_laps) // 2]

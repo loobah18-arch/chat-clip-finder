@@ -68,7 +68,7 @@ on:
         options: [public, unlisted, private]
 
 concurrency:
-  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.upload_to_youtube == false && !inputs.slot_run && !inputs.from_timer) && format('auto-clip-dry-{0}', github.ref_name) || 'auto-clip' }}
+  group: auto-clip
   cancel-in-progress: false
 
 jobs:

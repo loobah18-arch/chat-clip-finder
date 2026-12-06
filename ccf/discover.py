@@ -19,7 +19,12 @@ import urllib.request
 GTA6_RE = re.compile(r"\b(gta\s?(6|vi)|gta6|grand\s+theft\s+auto\s+(6|vi))\b", re.I)
 OTHER_GTA_RE = re.compile(r"\b(gta\s?(5|v|iv|4|3|iii|online|rp|sa)|gta5|gtav|grand\s+theft\s+auto\s+(5|v|iv)|"
                           r"san\s+andreas|vice\s+city\s+stories|liberty\s+city|red\s+dead|rdr\s?2|roleplay|\w+rp)\b", re.I)
-OTHER_GAME_RE = re.compile(r"\b(playing\s+(?!gta|grand|the\s+new\s+gta)\w|granny\b|naraka\b|bladepoint\b|fortnite\b|minecraft\b|valorant\b)\b", re.I)
+OTHER_GAME_RE = re.compile(
+    r"\b(playing\s+(?!gta|grand|the\s+new\s+gta)\w|granny\b|naraka\b|bladepoint\b|fortnite\b|minecraft\b|"
+    r"valorant\b|rainbow\s*(?:6|six)|siege\b|counter[\s-]*strike|cs2\b|csgo\b|apex\s+legends|"
+    r"league\s+of\s+legends|call\s+of\s+duty|warzone\b|elden\s+ring|overwatch\b)\b",
+    re.I,
+)
 NON_ENGLISH_SCRIPT_RE = re.compile(r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")
 NON_ENGLISH_TITLE_RE = re.compile(
     r"\b(hindi\s+dubbed|hindi\s+gameplay|espa[nñ]ol|en\s+vivo|en\s+directo|directo|jugando|"
@@ -179,11 +184,23 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
             print(f"   ! Twitch has no category named {game_name!r} yet", flush=True)
             return []
         gid = games[0]["id"]
-        vids = _twitch_get(f"videos?game_id={gid}&period=day&sort=views&type=archive&first={n}", token, cid)["data"]
+        cat_vids = _twitch_get(f"videos?game_id={gid}&period=day&sort=views&type=archive&first={n}", token, cid)["data"]
+        vids = []
+        seen_tw = set()
+        for v in cat_vids:
+            vc = dict(v)
+            vc["_cat_verified"] = True
+            vids.append(vc)
+            seen_tw.add(str(v.get("id")))
         for login in logins:
             u = _twitch_get("users?login=" + urllib.parse.quote(login), token, cid).get("data") or []
             if u:
-                vids += _twitch_get(f"videos?user_id={u[0]['id']}&type=archive&first=3", token, cid)["data"]
+                for v in _twitch_get(f"videos?user_id={u[0]['id']}&type=archive&first=3", token, cid)["data"]:
+                    if str(v.get("id")) not in seen_tw:
+                        vc = dict(v)
+                        vc["_cat_verified"] = False
+                        vids.append(vc)
+                        seen_tw.add(str(v.get("id")))
     except Exception as e:
         print(f"   ! Twitch lookup failed: {e}", flush=True)
         return []
@@ -194,7 +211,7 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
         out.append({"id": f"tw:{v['id']}", "url": v["url"], "title": v.get("title", ""),
                     "channel": v.get("user_name", ""), "views": int(v.get("view_count") or 0),
                     "duration": float(dur), "live_status": "was_live", "platform": "twitch",
-                    "origin": "twitch", "gameplay_hint": True, "category_gta6": True,
+                    "origin": "twitch", "gameplay_hint": True, "category_gta6": bool(v.get("_cat_verified")),
                     "language": (v.get("language") or "").lower(),
                     "followed": v.get("user_login", "").lower() in {l.lower() for l in logins}})
     return out

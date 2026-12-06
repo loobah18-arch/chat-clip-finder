@@ -842,6 +842,13 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertFalse(ok4, "Static Save/Load cursor menu must be rejected")
             self.assertIn("frozen", reason4)
 
+    def test_followed_twitch_user_without_gta6_category_or_title_rejected(self):
+        from ccf import discover
+        self.assertFalse(discover.is_gta6_gameplay("NEW RAINBOW 6 SIEGE SEASON DAY 3", "gta6", category_gta6=True))
+        self.assertFalse(discover.is_gta6_gameplay("DRAKE LIVE EVENT", "gta6", category_gta6=False))
+        self.assertTrue(discover.is_gta6_gameplay("I WILL FININSH THIS CHAPTER. I SWEAR IT.", "gta6", category_gta6=True))
+        self.assertFalse(discover.is_gta6_gameplay("Offline !socials !discord", "gta6", category_gta6=False))
+
 
 if __name__ == "__main__":
     unittest.main()

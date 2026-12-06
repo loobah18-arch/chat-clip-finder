@@ -818,6 +818,18 @@ class TestChatClipFinder(unittest.TestCase):
                 ok2, reason2 = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
             self.assertTrue(ok2, f"Clean moving gameplay should pass, got: {reason2}")
 
+            # Blurred photo-mode menu overlay (high coarse color change, very low spatial sharpness) must reject
+            blur_frames = []
+            for k in range(8):
+                base = np.full((720, 1280, 3), (30 + (k % 2) * 35, 25 + (k % 2) * 30, 45), dtype=np.uint8)
+                x0 = (k * 90) % 700 + 100
+                base[120:600, x0:x0 + 360] = (140, 80, 160)
+                blur_frames.append(cv2.GaussianBlur(base, (51, 51), 18))
+            with patch("cv2.VideoCapture", return_value=FakeCap(blur_frames)):
+                ok3, reason3 = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
+            self.assertFalse(ok3, "Blurred photo-mode overlay must be rejected")
+            self.assertIn("blurred pause/photo-mode", reason3)
+
 
 if __name__ == "__main__":
     unittest.main()

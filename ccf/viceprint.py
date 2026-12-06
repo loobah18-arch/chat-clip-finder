@@ -994,6 +994,12 @@ def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int
     dark_flat_rows = int(((row_med >= 18) & (row_med <= 72) & (row_iqr <= 6.5)).sum())
     if dark_flat_rows >= 4 and mean_top_diff <= 3.0:
         return False, f"pause/map menu screen detected (top_diff {mean_top_diff:.2f}, bar_rows={dark_flat_rows})"
+
+    # Detect blurred pause/photo-mode overlays (real 3D gameplay ~200-3000 Laplacian variance vs <10 in blur menus)
+    blur_laps = sorted(float(cv2.Laplacian(s[50:155, 30:170], cv2.CV_32F).var()) for s in samples_hi)
+    median_lap = blur_laps[len(blur_laps) // 2]
+    if median_lap < 25.0:
+        return False, f"blurred pause/photo-mode menu screen detected (sharpness {median_lap:.1f})"
     return True, ""
 
 

@@ -162,7 +162,7 @@ def render(piece, out_path, layout="auto", cam_pos="auto", words=None, hook="", 
         last = "v"
     cmd = ["ffmpeg", "-y", "-loglevel", "error"] + inputs + ["-filter_complex", graph,
            "-map", f"[{last}]", "-map", "0:a?",
-           "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
+           "-af", "aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
            "-map_metadata", "-1", "-map_chapters", "-1", "-dn", "-sn",

@@ -360,7 +360,8 @@ def main(argv=None):
         return EXIT_NO_CLIPS
 
     print(f"🔎 Looking for today's top {'GTA 6' if a.game == 'gta6' else a.game} streams and videos...", flush=True)
-    picks, ranked = discover.discover(a.game, a.count, a.min_minutes, a.min_views, set(state),
+    stream_seen = set(state) | _uploaded_source_ids(_load_upload_history())
+    picks, ranked = discover.discover(a.game, a.count, a.min_minutes, a.min_views, stream_seen,
                                       cookies, proxy, a.streamers)
     print(f"\n{len(ranked)} new candidates passed the filters. Top 10:")
     for i, c in enumerate(ranked[:10], 1):

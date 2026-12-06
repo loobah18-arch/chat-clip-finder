@@ -765,6 +765,59 @@ class TestChatClipFinder(unittest.TestCase):
                     bad, why = viceprint._detect_corner_overlay_in_square(vid, (0, 0, 1280, 720))
                 self.assertFalse(bad, f"{label} should not trigger corner rejection, got: {why}")
 
+    def test_motion_quality_rejects_map_menu_screen_and_keeps_gameplay(self):
+        from unittest.mock import patch
+        from ccf import viceprint
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("opencv-python/numpy unavailable in local Termux env")
+
+        class FakeCap:
+            def __init__(self, seq):
+                self.seq = seq
+                self.idx = 0
+            def isOpened(self):
+                return True
+            def get(self, prop):
+                return float(len(self.seq)) if prop == cv2.CAP_PROP_FRAME_COUNT else 30.0
+            def set(self, prop, val):
+                self.idx = max(0, min(len(self.seq) - 1, int(val)))
+            def read(self):
+                return True, self.seq[self.idx]
+            def release(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vid = Path(tmpdir) / "menu.mp4"
+            vid.write_bytes(b"0")
+            # Panning map islands underneath a static dark header bar (top ~5.5% of center square)
+            map_frames = []
+            for k in range(8):
+                f = np.full((720, 1280, 3), (120, 175, 110), dtype=np.uint8)
+                shift = k * 80
+                f[90:680, (shift % 600) + 180:(shift % 600) + 520] = (230, 190, 60)
+                f[160:640, 820 - (k * 65) % 500:1040 - (k * 65) % 500] = (35, 70, 150)
+                f[0:38, :] = (40, 36, 36)
+                map_frames.append(f)
+            with patch("cv2.VideoCapture", return_value=FakeCap(map_frames)):
+                ok, reason = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
+            self.assertFalse(ok, "Map/pause menu ribbon must be rejected")
+            self.assertIn("menu", reason)
+
+            # Moving outdoor gameplay (top changes cleanly across frames) must pass
+            gp_frames = []
+            for k in range(8):
+                rng = np.random.default_rng(600 + k)
+                f = rng.integers(25, 220, size=(720, 1280, 3), dtype=np.uint8)
+                x0 = 200 + k * 75
+                f[0:680, x0:x0 + 220] = (235, 210, 180)
+                gp_frames.append(f)
+            with patch("cv2.VideoCapture", return_value=FakeCap(gp_frames)):
+                ok2, reason2 = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
+            self.assertTrue(ok2, f"Clean moving gameplay should pass, got: {reason2}")
+
 
 if __name__ == "__main__":
     unittest.main()

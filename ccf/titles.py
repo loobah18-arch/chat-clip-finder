@@ -12,7 +12,11 @@ HOOKS = {
     None: ["WAIT FOR IT...", "WATCH TILL THE END", "CHAT LOST IT HERE"],
 }
 
-GTA6_TAGS = ["#GTA6", "#GTAVI", "#GrandTheftAuto6", "#ViceCity", "#Shorts", "#Gaming", "#Rockstar"]
+GTA6_TAGS = [
+    "#GTA6", "#GTAVI", "#GrandTheftAuto6", "#GTA6Gameplay", "#GTA6Clips",
+    "#GTA6Moments", "#ViceCity", "#Leonida", "#RockstarGames", "#GTA6Shorts",
+    "#Shorts", "#Gaming", "#Clips",
+]
 GENERIC_TAGS = ["#Shorts", "#Gaming", "#Twitch", "#Streamer", "#Clips"]
 
 GTA6_TITLES = {

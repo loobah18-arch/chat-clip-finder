@@ -942,7 +942,7 @@ def _detect_corner_overlay_in_square(
 
 
 def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int]) -> Tuple[bool, str]:
-    """Rejects completely stagnant/menu/paused bursts where gameplay barely moves."""
+    """Rejects frozen bursts and pause/map menu screens where the top bar stays fixed over moving UI."""
     try:
         import cv2
         import numpy as np
@@ -951,7 +951,8 @@ def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return True, ""
-    samples = []
+    samples_sm = []
+    samples_hi = []
     try:
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         if total < 6:
@@ -966,16 +967,33 @@ def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int
             if ok and frame is not None:
                 crop = frame[sq_y:sq_y + fw, sq_x:sq_x + fw]
                 if crop.size > 0:
-                    gray = cv2.cvtColor(cv2.resize(crop, (32, 32)), cv2.COLOR_BGR2GRAY)
-                    samples.append(gray.astype(np.float32))
+                    hi = cv2.cvtColor(
+                        cv2.resize(crop, (180, 180), interpolation=cv2.INTER_AREA),
+                        cv2.COLOR_BGR2GRAY,
+                    ).astype(np.float32)
+                    sm = cv2.resize(hi, (32, 32), interpolation=cv2.INTER_AREA)
+                    samples_hi.append(hi)
+                    samples_sm.append(sm)
     finally:
         cap.release()
-    if len(samples) < 4:
+    if len(samples_sm) < 4:
         return True, ""
-    diffs = [float(np.abs(a - b).mean()) for a, b in zip(samples, samples[1:])]
+    diffs = [float(np.abs(a - b).mean()) for a, b in zip(samples_sm, samples_sm[1:])]
     mean_motion = sum(diffs) / len(diffs)
     if mean_motion < 1.5:
         return False, f"static/frozen gameplay scene (motion {mean_motion:.2f})"
+
+    # Detect pause/map menu UIs: opaque dark horizontal ribbon fixed across the top while map/cursor pans below
+    stack = np.stack(samples_hi, axis=0)
+    top_strip = stack[:, 0:10, :]
+    top_diffs = [float(np.abs(a - b).mean()) for a, b in zip(top_strip, top_strip[1:])]
+    mean_top_diff = sum(top_diffs) / max(1, len(top_diffs))
+    med_top = np.median(top_strip, axis=0)
+    row_med = np.median(med_top, axis=1)
+    row_iqr = np.percentile(med_top, 80, axis=1) - np.percentile(med_top, 20, axis=1)
+    dark_flat_rows = int(((row_med >= 18) & (row_med <= 72) & (row_iqr <= 6.5)).sum())
+    if dark_flat_rows >= 4 and mean_top_diff <= 3.0:
+        return False, f"pause/map menu screen detected (top_diff {mean_top_diff:.2f}, bar_rows={dark_flat_rows})"
     return True, ""
 
 

@@ -702,6 +702,48 @@ class TestChatClipFinder(unittest.TestCase):
         from ccf import sources, viceprint
         self.assertIn("--add-metadata", inspect.getsource(sources.download_section))
         self.assertIn("aformat=channel_layouts=stereo", inspect.getsource(viceprint.mix_viceprint_audio))
+        self.assertIn("retries", inspect.getsource(viceprint.synthesize_narration))
+
+    def test_corner_overlay_detects_sliver_overlapping_square(self):
+        from unittest.mock import patch
+        from ccf import viceprint
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("opencv-python/numpy unavailable in local Termux env")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vid = Path(tmpdir) / "overlay.mp4"
+            vid.write_bytes(b"0")
+            frames = []
+            for k in range(10):
+                # Moving gameplay background across 1280x720
+                rng = np.random.default_rng(100 + k)
+                frame = rng.integers(30, 180, size=(720, 1280, 3), dtype=np.uint8)
+                # Static bottom-right webcam box extending from x=950..1280 (overlaps 1:1 square x=280..1000)
+                frame[490:720, 950:1280] = (210, 195, 180)
+                frames.append(frame)
+
+            class FakeCap:
+                def __init__(self, seq):
+                    self.seq = seq
+                    self.idx = 0
+                def isOpened(self):
+                    return True
+                def get(self, prop):
+                    return float(len(self.seq)) if prop == cv2.CAP_PROP_FRAME_COUNT else 30.0
+                def set(self, prop, val):
+                    self.idx = max(0, min(len(self.seq) - 1, int(val)))
+                def read(self):
+                    return True, self.seq[self.idx]
+                def release(self):
+                    pass
+
+            with patch("cv2.VideoCapture", return_value=FakeCap(frames)):
+                found, reason = viceprint._detect_corner_overlay_in_square(vid, (0, 0, 1280, 720))
+            self.assertTrue(found, f"Expected corner overlay detection, got: {reason}")
+            self.assertIn("bottom-right", reason)
 
 
 if __name__ == "__main__":

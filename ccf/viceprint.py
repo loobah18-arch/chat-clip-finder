@@ -678,9 +678,20 @@ def synthesize_narration(
     voice: str = DEFAULT_VOICE,
     rate: str = DEFAULT_RATE,
     pitch: str = DEFAULT_PITCH,
+    retries: int = 3,
 ) -> Tuple[List[Dict[str, Any]], float]:
-    """Sync wrapper for edge-tts synthesis matching auto-clipper voice and expression."""
-    return asyncio.run(_synthesize_edge_tts(script, out_mp3, voice=voice, rate=rate, pitch=pitch))
+    """Sync wrapper for edge-tts synthesis with retry on transient WebSocket disconnects."""
+    import time
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, max(1, retries) + 1):
+        try:
+            return asyncio.run(_synthesize_edge_tts(script, out_mp3, voice=voice, rate=rate, pitch=pitch))
+        except Exception as exc:
+            last_exc = exc
+            if attempt < retries:
+                time.sleep(attempt * 1.5)
+    assert last_exc is not None
+    raise last_exc
 
 
 def pick_best_segment(video_url: str, duration: float, work_dir: Path, target_len: float = 54.0,
@@ -847,7 +858,7 @@ def _opens_on_black(video_path: Path, seconds: float = 0.5, threshold: float = 2
 def _detect_corner_overlay_in_square(
     video_path: Path, active_box: Tuple[int, int, int, int]
 ) -> Tuple[bool, str]:
-    """Detects persistent PiP / empty webcam corner boxes overlapping the centered 1:1 square."""
+    """Detects persistent PiP / empty webcam corner boxes in 16:9 that overlap the 1:1 square."""
     try:
         import cv2
         import numpy as np
@@ -856,51 +867,71 @@ def _detect_corner_overlay_in_square(
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return False, ""
-    frames = []
+    frames_full = []
     try:
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         if total < 8:
             return False, ""
         ax, ay, aw, ah = active_box
-        fw = min(aw, ah)
-        sq_x = max(0, ax + max(0, (aw - fw) // 2))
-        sq_y = max(0, ay + max(0, (ah - fw) // 2))
         for k in range(10):
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (k + 0.5) / 10))
             ok, frame = cap.read()
             if ok and frame is not None:
-                crop = frame[sq_y:sq_y + fw, sq_x:sq_x + fw]
-                if crop.size > 0:
-                    gray = cv2.cvtColor(cv2.resize(crop, (64, 64)), cv2.COLOR_BGR2GRAY)
-                    frames.append(gray.astype(np.int16))
+                act = frame[ay:ay + ah, ax:ax + aw]
+                if act.size > 0:
+                    gray = cv2.cvtColor(
+                        cv2.resize(act, (96, 54), interpolation=cv2.INTER_AREA),
+                        cv2.COLOR_BGR2GRAY,
+                    )
+                    frames_full.append(gray.astype(np.int16))
     finally:
         cap.release()
-    if len(frames) < 8:
+    if len(frames_full) < 8:
         return False, ""
-    changes = sum(1 for a, b in zip(frames, frames[1:]) if float(np.abs(a - b).mean()) > 2.5)
+    changes = sum(1 for a, b in zip(frames_full, frames_full[1:]) if float(np.abs(a - b).mean()) > 1.5)
     if changes < 2:
         return False, ""
 
-    stack = np.stack(frames, axis=0)
-    dx = np.abs(stack[:, :, 2:] - stack[:, :, :-2])
-    dy = np.abs(stack[:, 2:, :] - stack[:, :-2, :])
-    grad = dx[:, 1:-1, :] + dy[:, :, 1:-1]
-    need = int(0.8 * len(frames))
-    persist = (grad > 22).sum(axis=0) >= need  # 62x62
-    H, W = persist.shape
-    qw, qh = W // 4, H // 3
-    corners = {
-        "top-left": persist[:qh, :qw],
-        "top-right": persist[:qh, W - qw:],
-        "bottom-left": persist[H - qh:, :qw],
-        "bottom-right": persist[H - qh:, W - qw:],
-    }
-    centre = float(persist[qh:2 * qh, qw:W - qw].mean())
-    for name, box in corners.items():
-        score = float(box.mean())
-        col_line = float(box.mean(axis=0).max())
-        row_line = float(box.mean(axis=1).max())
-        if (score >= 0.08 and score > 3.0 * max(centre, 0.01)) or (max(col_line, row_line) >= 0.45 and centre < 0.08):
+    stack = np.stack(frames_full, axis=0)
+    dx = np.abs(stack[:, 1:-1, 2:] - stack[:, 1:-1, :-2])   # 52x94
+    dy = np.abs(stack[:, 2:, 1:-1] - stack[:, :-2, 1:-1])   # 52x94
+    need = int(0.75 * len(frames_full))
+    px = (dx > 18).sum(axis=0) >= need
+    py = (dy > 18).sum(axis=0) >= need
+    persist = px | py
+    H, W = persist.shape  # 52 x 94
+
+    # Map centered 1:1 square onto the 94-wide grid
+    fw = min(aw, ah)
+    sq_left_frac = max(0.0, ((aw - fw) / 2.0) / max(1, aw))
+    sq_right_frac = min(1.0, ((aw + fw) / 2.0) / max(1, aw))
+    sq_c0 = int(round(sq_left_frac * W))
+    sq_c1 = int(round(sq_right_frac * W))
+
+    # Corner bands in full 16:9 frame (outer 36% width x outer 44% height)
+    cw_band = int(round(W * 0.36))
+    ch_band = int(round(H * 0.44))
+    centre = float(persist[H // 4:3 * H // 4, W // 3:2 * W // 3].mean())
+
+    corners = [
+        ("top-left", 0, ch_band, 0, cw_band),
+        ("top-right", 0, ch_band, W - cw_band, W),
+        ("bottom-left", H - ch_band, H, 0, cw_band),
+        ("bottom-right", H - ch_band, H, W - cw_band, W),
+    ]
+    for name, r0, r1, c0, c1 in corners:
+        sq_slice_c0 = max(c0, sq_c0)
+        sq_slice_c1 = min(c1, sq_c1)
+        if sq_slice_c1 <= sq_slice_c0:
+            continue
+        sub_px_in_sq = px[r0:r1, sq_slice_c0:sq_slice_c1]
+        sub_py = py[r0:r1, c0:c1]
+        best_col_val = float(sub_px_in_sq.mean(axis=0).max())
+        best_row_val = float(sub_py.mean(axis=1).max())
+        if best_col_val >= 0.40 and (best_row_val >= 0.25 or centre < 0.08):
+            return True, f"persistent corner webcam/overlay box overlapping 1:1 crop ({name})"
+        sq_box = persist[r0:r1, sq_slice_c0:sq_slice_c1]
+        if float(sq_box.mean()) >= 0.08 and float(sq_box.mean()) > 3.0 * max(centre, 0.01):
             return True, f"persistent corner webcam/overlay box overlapping 1:1 crop ({name})"
     return False, ""
 
@@ -1208,10 +1239,10 @@ def mix_viceprint_audio(
 def _clean_viceprint_title(raw_title: str) -> str:
     """Formats a crisp clickable GTA 6 Shorts title without channel branding or Twitch bot commands."""
     t = _clean_speakable_title(raw_title)
-    if len(t) > 80:
-        t = t[:77].rsplit(" ", 1)[0] + "..."
+    if len(t) > 76:
+        t = t[:73].rsplit(" ", 1)[0] + "..."
     if not re.search(r"\b(gta\s*(?:6|vi)|grand\s+theft\s+auto)\b", t, re.I):
-        t = f"GTA 6 Showcase: {t}"[:80]
+        t = f"{t} in GTA 6"[:78]
     return f"{t} #Shorts #GTA6"[:100]
 
 

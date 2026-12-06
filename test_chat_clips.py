@@ -842,6 +842,28 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertFalse(ok4, "Static Save/Load cursor menu must be rejected")
             self.assertIn("frozen", reason4)
 
+            # Flat 2D Save/Load menu even when preview panels change on every scroll step must reject
+            ui_scroll_frames = []
+            for k in range(8):
+                f = np.full((720, 1280, 3), (140, 105, 130), dtype=np.uint8)
+                y0 = 140 + (k % 2) * 140
+                f[y0:y0 + 130, 140:640] = (235, 235, 240)
+                f[200:520, 680:1120] = (60 + (k % 2) * 110, 90, 175)
+                ui_scroll_frames.append(f)
+            with patch("cv2.VideoCapture", return_value=FakeCap(ui_scroll_frames)):
+                ok5, reason5 = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
+            self.assertFalse(ok5, "Dynamic Save/Load UI menu with smooth panels must be rejected")
+            self.assertIn("flat UI/menu", reason5)
+
+            # Loading screen transitioning once to gameplay (>50% frozen frames -> median_motion < 1.35) must reject
+            art_a = np.full((720, 1280, 3), (35, 35, 45), dtype=np.uint8)
+            art_b = np.full((720, 1280, 3), (185, 190, 200), dtype=np.uint8)
+            loading_frames = [art_a if k < 5 else art_b for k in range(8)]
+            with patch("cv2.VideoCapture", return_value=FakeCap(loading_frames)):
+                ok6, reason6 = viceprint._check_motion_quality(vid, (0, 0, 1280, 720))
+            self.assertFalse(ok6, "Mostly-frozen loading screen transition must be rejected")
+            self.assertIn("loading/paused", reason6)
+
     def test_followed_twitch_user_without_gta6_category_or_title_rejected(self):
         from ccf import discover
         self.assertFalse(discover.is_gta6_gameplay("NEW RAINBOW 6 SIEGE SEASON DAY 3", "gta6", category_gta6=True))

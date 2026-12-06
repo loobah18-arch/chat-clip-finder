@@ -186,6 +186,18 @@ def build_grounded_narration(
             "Notice how fast the pacing shifts from quiet setup to total chaos, "
             "testing timing, positioning, and every getaway angle under pressure."
         )
+    elif any(k in low_ctx for k in ("secret", "easter", "mystery", "hidden", "alien", "devil", "ufo")):
+        hook = "Most players walk straight past hidden details like this in GTA 6."
+        angle = (
+            "Rockstar buried tiny clues, environmental storytelling, and eerie encounters off the main road, "
+            "and each cut catches another detail hiding in plain sight."
+        )
+    elif any(k in low_ctx for k in ("drive", "driving", "drift", "stunt", "race", "bike", "car")):
+        hook = "Clean driving in GTA 6 gets out of hand faster than it looks."
+        angle = (
+            "Watch how quickly heavy traffic, tight corners, and street hazards turn a routine cruise "
+            "into a chaotic save across Vice City."
+        )
     else:
         hook = "Watch how quickly Vice City turns routine gameplay into pure chaos."
         angle = (
@@ -193,12 +205,13 @@ def build_grounded_narration(
             "the open world in GTA 6 punishes hesitation the second you drop your guard."
         )
 
-    if creator and not is_generic and creator.lower() not in speak_title.lower():
-        setup = f"During {speak_title} with {creator}, the whole run flips on a dime."
+    spoken_focus = speak_title.split(" - ", 1)[0].strip() if " - " in speak_title and len(speak_title) > 36 else speak_title
+    if creator and not is_generic and creator.lower() not in spoken_focus.lower():
+        setup = f"During {spoken_focus} with {creator}, the whole run flips on a dime."
     elif creator:
         setup = f"In this Vice City session from {creator}, things spin out of control fast."
     elif not is_generic:
-        setup = f"During {speak_title}, everything escalates the moment the pressure hits."
+        setup = f"During {spoken_focus}, everything escalates the moment the pressure hits."
     else:
         setup = "Across this GTA 6 Vice City run, every second packs a wild surprise."
 
@@ -978,10 +991,13 @@ def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int
         cap.release()
     if len(samples_sm) < 4:
         return True, ""
-    diffs = [float(np.abs(a - b).mean()) for a, b in zip(samples_sm, samples_sm[1:])]
+    diffs = sorted(float(np.abs(a - b).mean()) for a, b in zip(samples_sm, samples_sm[1:]))
     mean_motion = sum(diffs) / len(diffs)
+    median_motion = diffs[len(diffs) // 2]
     if mean_motion < 1.5:
         return False, f"static/frozen gameplay scene (motion {mean_motion:.2f})"
+    if median_motion < 1.35:
+        return False, f"loading/paused screen transition detected (median motion {median_motion:.2f})"
 
     # Detect pause/map menu UIs: opaque dark horizontal ribbon fixed across the top while map/cursor pans below
     stack = np.stack(samples_hi, axis=0)
@@ -1002,6 +1018,19 @@ def _check_motion_quality(video_path: Path, active_box: Tuple[int, int, int, int
     )
     if static_shares[len(static_shares) // 2] >= 0.75:
         return False, f"static UI/menu backdrop detected ({static_shares[len(static_shares) // 2]*100:.0f}% frozen pixels)"
+
+    # Reject flat 2D UI menus (e.g. Save/Load lists with dynamic preview boxes): low 3D micro-texture + smooth UI rows
+    tex_scores = []
+    flat_row_scores = []
+    for s in samples_hi:
+        gx = np.abs(s[:, 1:] - s[:, :-1])
+        tex_scores.append(float(((gx >= 3.0) & (gx <= 15.0)).mean()))
+        r_iqr = np.percentile(s, 80, axis=1) - np.percentile(s, 20, axis=1)
+        flat_row_scores.append(float((r_iqr <= 14.0).mean()))
+    med_tex = sorted(tex_scores)[len(tex_scores) // 2]
+    med_flat_r = sorted(flat_row_scores)[len(flat_row_scores) // 2]
+    if med_tex < 0.145 and med_flat_r >= 0.38:
+        return False, f"flat UI/menu screen detected (texture {med_tex:.3f}, flat_rows {med_flat_r:.2f})"
 
     # Detect blurred pause/photo-mode overlays (real 3D gameplay ~200-3000 Laplacian variance vs <10 in blur menus)
     blur_laps = sorted(float(cv2.Laplacian(s[50:155, 30:170], cv2.CV_32F).var()) for s in samples_hi)

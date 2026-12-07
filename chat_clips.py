@@ -226,9 +226,10 @@ def main(argv=None):
 
     # 2. Name things
     streamer = a.credit or (chatmod.streamer_name(chat_file) if chat_file else "")
-    if not streamer and a.url and not a.dry_run:
+    if a.url and not a.dry_run and (not streamer or not info.get("title")):
         info = sources.video_info(a.url, a.cookies, a.proxy)
-        streamer = info.get("channel", "")
+        if not streamer:
+            streamer = info.get("channel", "")
 
     print("Top Moments:")
     moments = []
@@ -237,6 +238,7 @@ def main(argv=None):
         start = max(0, int(nominal_t - a.before) if float(nominal_t).is_integer() else round(nominal_t - a.before, 2))
         end = int(nominal_t + a.after) if float(nominal_t).is_integer() else round(nominal_t + a.after, 2)
         kind, phrase = chatmod.top_reaction(messages, p["t"] - 5, p["t"] + a.bucket + 10, a.game) if messages else (None, "")
+        spike_chats = [msg for msg in messages if (p["t"] - 10) <= msg["t"] <= (p["t"] + a.bucket + 15)] if messages else []
         meta = titles.make(i + 1, kind, phrase, streamer, a.game, a.hook)
         clip_file = f"clip_{i + 1:02d}.mp4"
         spike_info = f"#{i + 1}  {hms(nominal_t)}" + (f" (chat spike {hms(p['t'])})" if a.chat_delay > 0 else "")
@@ -246,7 +248,7 @@ def main(argv=None):
                         "timestamp": hms(nominal_t), "chatTimestamp": hms(p["t"]), "msgs": p["msgs"],
                         "score": p["score"], "start": start, "end": end, "clipStart": hms(start),
                         "clipEnd": hms(end), "duration": end - start, "clipFile": clip_file,
-                        "reaction": kind, "chatPhrase": phrase, **meta})
+                        "reaction": kind, "chatPhrase": phrase, "chatMessages": spike_chats[:40], **meta})
 
     with open(out_dir / "moments.json", "w", encoding="utf-8") as f:
         json.dump(moments, f, indent=2, ensure_ascii=False)
@@ -296,6 +298,18 @@ def main(argv=None):
 
         # 2. Whisper transcription
         words = captions.transcribe(piece, a.whisper_model, a.lang) if a.captions != "off" else []
+
+        # 2b. Ground title & IG comment to actual spoken words, spike chat, and stream title
+        m.update(titles.ground_to_clip(
+            m,
+            words=words,
+            chat_messages=m.get("chatMessages"),
+            source_title=info.get("title", ""),
+            streamer=streamer,
+            game=a.game,
+            kind=m.get("reaction"),
+            rank=m.get("rank", 1),
+        ))
 
         # 3. Sentence & speech boundary snapping
         snapped_dur = captions.snap_speech_boundaries(words, m["duration"]) if words else m["duration"]

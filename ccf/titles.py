@@ -1,14 +1,18 @@
 """Hook text, title, caption and hashtags for each clip, from what chat reacted with.
 
 Every clip gets its own title (identical titles look like spam to YouTube) and credits the streamer."""
+import json
+import os
 import random
+import re
+import urllib.request
 
 HOOKS = {
-    "laugh": ["CHAT COULDN'T STOP LAUGHING", "I CAN'T BREATHE", "THIS IS SO DUMB", "HE DIDN'T SEE IT COMING"],
+    "laugh": ["CHAT COULDN'T STOP LAUGHING", "I CAN'T BREATHE", "THIS IS SO DUMB", "DID NOT SEE THAT COMING"],
     "hype": ["THIS IS INSANE", "WAIT FOR IT...", "CLEANEST PLAY EVER?", "CHAT WENT CRAZY"],
-    "shock": ["WAIT... WHAT JUST HAPPENED?", "NO WAY THIS HAPPENED", "HE WAS NOT READY", "WATCH TILL THE END"],
-    "game": ["13 YEARS WAS WORTH IT", "GTA 6 PHYSICS ARE UNREAL", "VICE CITY IS NOT SAFE",
-             "5 STARS IN 10 SECONDS"],
+    "shock": ["WAIT... WHAT JUST HAPPENED?", "NO WAY THIS HAPPENED", "NOT READY FOR THIS", "WATCH TILL THE END"],
+    "game": ["13 YEARS WAS WORTH IT", "VICE CITY IS UNREAL", "VICE CITY IS NOT SAFE",
+             "ONLY IN GTA 6"],
     None: ["WAIT FOR IT...", "WATCH TILL THE END", "CHAT LOST IT HERE"],
 }
 
@@ -21,115 +25,183 @@ GENERIC_TAGS = ["#Shorts", "#Gaming", "#Twitch", "#Streamer", "#Clips"]
 
 GTA6_TITLES = {
     "laugh": [
-        "Bro Regretted Everything in GTA 6",
-        "The Exact Second His Soul Left His Body in GTA 6",
-        "He Broke Character So Fast in GTA 6",
-        "He Really Thought He Was Safe in Vice City",
-        "Bro Found Out What Happens in Vice City",
-        "Rockstar Did Him So Dirty in GTA 6",
-        "Bro Tried to Hold It In and Failed Miserably",
-        "When GTA 6 Physics Decide to Humble You",
-        "He Was NOT Prepared for What Happened Next",
-        "Bro Went Through All 5 Stages of Grief in GTA 6",
+        "Instant Regret in GTA 6",
+        "The Exact Second Chat Lost It in GTA 6",
+        "Broke Character So Fast in GTA 6",
+        "Thought That Plan Was Safe in Vice City",
+        "Found Out What Happens in Vice City",
+        "Rockstar Timing Strikes Again in GTA 6",
+        "Tried to Hold It Together and Failed in GTA 6",
+        "When Vice City Humbles the Plan",
+        "NOT Prepared for What Happened Next in GTA 6",
+        "All 5 Stages of Grief in 5 Seconds in GTA 6",
     ],
     "shock": [
-        "He Did NOT Expect Vice City Cops to Do This",
-        "The Exact Moment Everything Went Wrong in GTA 6",
-        "He Discovered GTA 6 AI the Hard Way",
-        "He Paused the Game in Real Life",
+        "Did NOT Expect Vice City to Do This",
+        "The Exact Moment Everything Changed in GTA 6",
+        "Discovered GTA 6 AI the Hard Way",
+        "Silence Hit the Whole Stream After This in GTA 6",
         "Rockstar Made GTA 6 NPCs Way Too Ruthless",
-        "Bro Thought Plot Armor Existed in GTA 6",
-        "He Stared Into the Void After This Happened",
-        "When You Accidentally Get 5 Stars in GTA 6",
-        "He Realized He Made a Huge Mistake in GTA 6",
+        "Thought Plot Armor Existed in GTA 6",
+        "Chat Could Not Believe This GTA 6 Moment",
+        "When Everything Goes Sideways in GTA 6",
+        "Realized the Mistake One Second Too Late in GTA 6",
     ],
     "hype": [
-        "He Pulled Off the Cleanest Escape in GTA 6",
-        "The Most Insane Interaction in GTA 6 History",
-        "Bro Did the Impossible in Vice City",
+        "Pulled Off the Cleanest Play in GTA 6",
+        "The Most Insane Interaction in GTA 6 So Far",
+        "Pulled Off the Impossible in Vice City",
         "12 Years of Waiting Was Worth This One Play",
-        "He Actually Outsmarted 5-Star Vice City Cops",
+        "Actually Outsmarted Vice City Security in GTA 6",
         "When Flow State Hits in GTA 6",
         "The Cleanest Move You Will See in GTA 6 Today",
     ],
     "game": [
-        "When GTA 6 Physics Decide Your Fate",
-        "GTA 6 Just Delivered the Funniest Scene Ever",
-        "Rockstar Spent 12 Years Perfecting This Exact Chaos",
-        "Florida in GTA 6 is Completely Out of Pocket",
-        "Bro Got Folded by Vice City Physics in 4K",
+        "When GTA 6 Decides Your Fate",
+        "GTA 6 Just Delivered an Unreal Moment",
+        "Rockstar Spent 12 Years Perfecting This Detail",
+        "Vice City in GTA 6 is Completely Out of Pocket",
+        "Unbelievable Moment in GTA 6",
         "The Most Unhinged NPC Interaction in GTA 6",
-        "Vice City Air Hit Him With a Reality Check",
+        "Vice City Delivered an Instant Reality Check",
     ],
     None: [
-        "The Funniest Moment in GTA 6 So Far",
-        "He Thought He Was Ready for GTA 6",
-        "When Vice City Reality Hits You Hard",
-        "Bro Regretted Everything in GTA 6",
+        "Unforgettable Moment in GTA 6 So Far",
+        "Nobody Was Ready for This in GTA 6",
+        "When Vice City Reality Hits Hard",
+        "Pure Chaos on Stream in GTA 6",
     ],
 }
 
 IG_COMMENTS = {
     "laugh": [
-        "bro went through all 5 stages of grief in 3 seconds 😭💀",
-        "the pause of pure realization killed me 💀",
-        "he looked at the webcam like 'chat please tell me that didn't happen' 😭",
-        "bro forgot Rockstar spent 12 years coding NPC vengeance 💀",
-        "nah the silence after it happened was deafening 😭",
-        "bro died inside before his character even hit the ground 💀",
-        "the instant regret on his face in 4K 😭💀",
-        "bro sat there re-evaluating his entire existence 💀",
-        "he's fighting demons trying not to lose his mind 😭",
-        "Rockstar spent 2 billion dollars to fold streamers like laundry 💀",
-        "bro's controller was definitely sweating 😭💀",
-        "nah bro got humbled by Vice City real quick 💀",
-        "the way his laugh slowly turned into despair 😭😭",
-        "bro really thought he had plot armor in GTA 6 💀",
+        "chat went through all 5 stages of grief in 3 seconds 😭💀",
+        "the silence of pure realization killed me 💀",
+        "looked at the camera like 'chat please tell me that didn't happen' 😭",
+        "Rockstar really spent 12 years coding this exact timing 💀",
+        "nah the silence right after it happened was deafening 😭",
+        "the instant regret in 4K 😭💀",
+        "chat could not hold it together at all 💀",
+        "Vice City really humbled that plan real quick 💀",
+        "that laugh slowly turning into disbelief 😭😭",
+        "thought plot armor was active in GTA 6 💀",
     ],
     "shock": [
-        "bro paused the game in real life 💀",
-        "Vice City police do NOT negotiate bro 😭🚔",
+        "chat went dead silent for a solid second 💀",
         "ain't no way that just happened on a live stream 😳",
-        "bro really thought plot armor was gonna save him 💀",
-        "he stared into the void for a solid 10 seconds 😭",
-        "the AI literally predicted his every move bro 💀",
-        "even the NPCs in the background were flabbergasted 😳",
-        "bro did NOT read the terms and conditions of Vice City 💀",
-        "that wasn't in the mission briefing bro 😭💀",
-        "my soul would've evacuated the building right there 😳",
-        "Rockstar programmed the AI to have personal beef with him 💀",
-        "he sat there buffering in 1080p 😭",
+        "even the NPCs in the background were stunned 😳",
+        "did NOT read the terms and conditions of Vice City 💀",
+        "that wasn't in the mission briefing 😭💀",
+        "my soul would've left the room right there 😳",
+        "Rockstar programmed the AI with zero chill 💀",
+        "everyone in chat froze in 1080p 😭",
     ],
     "hype": [
-        "bro is actually the main character 🐐🔥",
-        "cleanest escape in Vice City history and it's not even close 🔥",
-        "nah that timing was straight out of a Hollywood movie 🤯",
-        "bro played that like he had 10,000 hours in Vice City 🔥",
-        "he definitely had the soundtrack bumping in his head 🐐",
-        "give that man his flowers right now bro 🔥",
-        "bro entered flow state and cooked the entire map 🤯",
+        "actually the main character 🐐🔥",
+        "cleanest play in Vice City and it's not even close 🔥",
+        "nah that timing was straight out of a movie 🤯",
+        "played that like 10,000 hours in Vice City 🔥",
+        "flow state kicked in at the exact right second 🤯",
         "12 years of waiting was worth this exact play 🔥",
-        "the movement was actually illegal bro 🤯",
+        "that execution was actually unreal 🤯",
     ],
     "game": [
-        "when GTA 6 physics decide your free trial of life has expired 💀",
-        "Florida Man simulator 2026 is actually unreal 😭💀",
-        "Rockstar really spent 12 years making NPCs hold personal grudges 💀",
-        "bro got folded by Vice City physics in 60 FPS 😭",
+        "Vice City 2026 is actually unreal 😭💀",
+        "Rockstar really spent 12 years making every detail count 💀",
         "nah Vice City is completely lawless and I love it 💀",
-        "the ragdoll physics in this game are dangerously personal 😭💀",
-        "Rockstar didn't have to violate him like that bro 💀",
-        "Vice City air hit him with an immediate reality check 😭",
-        "the Euphoria physics engine was waiting for this exact moment 💀",
+        "the details in this game are dangerously good 🤯",
+        "Vice City delivered an immediate reality check 😭",
     ],
     None: [
-        "bro was NOT ready for GTA 6 reality 💀",
+        "nobody was ready for that moment 💀",
         "nah Vice City is totally out of pocket 💀",
-        "the pause of pure realization killed me 😭",
         "ain't no way that just happened on stream 😳",
-        "bro sat there re-evaluating his entire life decisions 😭💀",
+        "chat was not prepared for this 😭💀",
     ],
 }
+
+SCENE_THEMES = [
+    {
+        "name": "steal_heist",
+        "keywords": (
+            "steal", "stole", "stolen", "heist", "container", "lock", "unlock",
+            "cut", "loot", "rob", "vault", "crate", "getaway", "supercar",
+            "sports car", "car", "keys", "sneak", "cargo", "yard", "escape",
+        ),
+        "titles": [
+            "The Sneakiest Car Steal in GTA 6",
+            "Cracking the Container for a Supercar in GTA 6",
+            "Cleanest Heist Getaway in Vice City",
+            "Wait Until the Container Opens in GTA 6",
+        ],
+        "ig_comments": [
+            "the way {who} cracked that container and dipped 😭🔥",
+            "cleanest car steal in Vice City so far 🚗💨",
+            "chat watched that lock pop open in pure suspense 👀",
+            "zero hesitation once that container door opened 🔥",
+        ],
+    },
+    {
+        "name": "police_chase",
+        "keywords": (
+            "cop", "cops", "police", "wanted", "stars", "siren", "sirens",
+            "arrest", "busted", "swat", "chopper", "chase", "pulled over",
+        ),
+        "titles": [
+            "Vice City Police Showed Zero Mercy in GTA 6",
+            "How This GTA 6 Police Chase Started",
+            "Escaping Vice City Cops by Inches in GTA 6",
+        ],
+        "ig_comments": [
+            "Vice City police do NOT negotiate 😭🚔",
+            "that wanted level escalated way too fast 💀🚔",
+            "escaping those sirens by inches was insane 🔥",
+        ],
+    },
+    {
+        "name": "crash_fail",
+        "keywords": (
+            "crash", "crashed", "wreck", "died", "dead", "wasted", "exploded",
+            "explosion", "fell", "ragdoll", "physics", "launch", "launched", "flipped",
+        ),
+        "titles": [
+            "Everything Went Wrong in One Second in GTA 6",
+            "When GTA 6 Physics Take Over",
+            "That Crash Came Out of Nowhere in GTA 6",
+        ],
+        "ig_comments": [
+            "that crash came out of literally nowhere 💀",
+            "the physics engine took that personally 😭💀",
+            "0 to 100 disaster in half a second 💀",
+        ],
+    },
+    {
+        "name": "npc_chaos",
+        "keywords": (
+            "npc", "npcs", "guard", "guards", "security", "alligator", "gator",
+            "pedestrian", "witness", "spotted",
+        ),
+        "titles": [
+            "GTA 6 NPCs Have Zero Chill",
+            "Getting Spotted at the Worst Time in GTA 6",
+            "Vice City Security Caught Everything in GTA 6",
+        ],
+        "ig_comments": [
+            "GTA 6 NPCs really have zero chill 💀",
+            "getting spotted right at that moment was foul 😭",
+            "even the NPCs weren't having it today 💀",
+        ],
+    },
+]
+
+_BANNED_UNGROUNDED = (
+    "folded like laundry",
+    "fold streamers",
+    "paused the game",
+    "stared into the void",
+    "5 stars",
+    "five stars",
+)
 
 IG_USERNAMES = [
     "vicecity_daily", "gta6_clips", "floridaman_moments", "rockstar_central",
@@ -161,10 +233,7 @@ def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None)
         options = GTA6_TITLES.get(kind) or GTA6_TITLES[None]
         pick = rnd.choice(options)
         if clean_handle and rnd.random() < 0.40:
-            if pick.startswith("He ") or pick.startswith("Bro "):
-                pick = f"@{clean_handle} " + pick[pick.index(" ") + 1:]
-            else:
-                pick = f"When @{clean_handle} " + pick[:1].lower() + pick[1:]
+            pick = f"@{clean_handle}: {pick}"
         base = pick
         tags = GTA6_TAGS
     else:
@@ -177,3 +246,165 @@ def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None)
     return {"hook": hook, "title": title, "description": description,
             "tags": [t.lstrip("#") for t in tags], "credit": f"@{clean_handle}" if clean_handle else "",
             "ig_comment": ig_comment}
+
+
+def _clean_chat_samples(chat_messages, limit=15):
+    """Return clean, human-readable viewer messages from a chat spike window."""
+    if not chat_messages:
+        return []
+    seen = set()
+    cleaned = []
+    bot_names = {"nightbot", "streamelements", "streamlabs", "fossabot", "moobot"}
+    for msg in chat_messages:
+        author = str(msg.get("author", "")).strip().lower()
+        text = re.sub(r"\s+", " ", str(msg.get("text", "")).strip())
+        if not text or author in bot_names:
+            continue
+        if text.startswith("!") or "http://" in text or "https://" in text:
+            continue
+        if len(text) < 12 or len(text) > 100:
+            continue
+        words = text.split()
+        if len(words) < 3:
+            continue
+        key = text.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(text)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def _pick_chat_comment(chat_samples):
+    """Pick the best authentic viewer reaction from spike chat if one stands out."""
+    best, best_score = "", -1
+    for text in chat_samples:
+        low = text.lower()
+        if "@" in text or low.count(text.split()[0].lower()) >= 3:
+            continue
+        score = 0
+        if 18 <= len(text) <= 82:
+            score += 2
+        if any(w in low for w in ("no way", "bro", "she", "he", "car", "lock", "steal", "clean", "insane", "what", "wait", "actually", "literally")):
+            score += 2
+        if any(ch in text for ch in ("?", "!", "💀", "😭", "🔥", "😳")):
+            score += 1
+        if score > best_score:
+            best, best_score = text, score
+    return best if best_score >= 3 else ""
+
+
+def _match_theme(context_text):
+    """Find the strongest matching SCENE_THEMES entry for the clip's transcript/chat/title."""
+    low = context_text.lower()
+    best_theme, best_hits = None, 0
+    for theme in SCENE_THEMES:
+        hits = sum(1 for kw in theme["keywords"] if re.search(rf"\b{re.escape(kw)}\b", low))
+        if hits > best_hits:
+            best_theme, best_hits = theme, hits
+    return best_theme if best_hits >= 1 else None
+
+
+def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
+    """Use Groq LLM (when GROQ_API_KEY is set) to write clip-accurate title & IG comment."""
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not api_key or (not transcript_text and not chat_samples and not source_title):
+        return None
+    handle = f"@{streamer.lstrip('@')}" if streamer else "the streamer"
+    prompt = (
+        "You write metadata for a gaming YouTube Short.\n"
+        "STRICT RULES:\n"
+        "1. Base the title and Instagram comment ONLY on what actually happens in the transcript, chat messages, and stream title below.\n"
+        "2. NEVER invent events (do NOT mention physics fails, 'folded like laundry', '5 stars', or 'paused the game' unless actually in the transcript/chat).\n"
+        "3. Do NOT assume gender pronouns ('he/him/his/man') unless explicitly present in the transcript or chat; prefer the streamer's handle or gender-neutral wording.\n"
+        "4. Keep title <= 72 chars. Keep ig_comment <= 92 chars, casual lowercase social-comment vibe with 1-2 emojis.\n"
+        "5. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\"}\n\n"
+        f"Game: {game}\n"
+        f"Streamer: {handle}\n"
+        f"Stream title: {source_title[:120]}\n"
+        f"Spoken transcript: {transcript_text[:900]}\n"
+        f"Viewer chat during spike: {' | '.join(chat_samples[:10])}\n"
+    )
+    body = json.dumps({
+        "model": "llama-3.1-8b-instant",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.4,
+        "max_tokens": 160,
+        "response_format": {"type": "json_object"},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "chat-clip-finder/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        content = data["choices"][0]["message"]["content"]
+        parsed = json.loads(content)
+        title = re.sub(r"\s+", " ", str(parsed.get("title", "")).strip())[:90]
+        comment = re.sub(r"\s+", " ", str(parsed.get("ig_comment", "")).strip())[:100]
+        low_combined = f"{title} {comment}".lower()
+        low_ctx = f"{transcript_text} {' '.join(chat_samples)}".lower()
+        if any(bad in low_combined and bad not in low_ctx for bad in _BANNED_UNGROUNDED):
+            return None
+        if title and comment:
+            return {"title": title, "ig_comment": comment}
+    except Exception:
+        return None
+    return None
+
+
+def ground_to_clip(meta, words=None, chat_messages=None, source_title="", streamer="", game="gta6", kind=None, rank=1):
+    """Ground an existing clip metadata dict to the actual Whisper transcript, chat, and stream title."""
+    updated = dict(meta)
+    ig = dict(meta.get("ig_comment") or {})
+    transcript_text = " ".join(
+        str(w.get("w") or w.get("word") or "").strip()
+        for w in (words or [])
+        if str(w.get("w") or w.get("word") or "").strip()
+    ).strip()
+    chat_samples = _clean_chat_samples(chat_messages)
+    who = streamer.strip()
+    clean_handle = who.lstrip("@") if who else ""
+    who_label = f"@{clean_handle}" if clean_handle else "they"
+
+    llm_pick = _groq_ground(transcript_text, chat_samples, source_title, streamer, game)
+    if llm_pick:
+        updated["title"] = llm_pick["title"]
+        ig["text"] = llm_pick["ig_comment"]
+    else:
+        context = " ".join(x for x in [transcript_text, " ".join(chat_samples), source_title] if x)
+        theme = _match_theme(context)
+        rnd = random.Random(rank + len(transcript_text))
+        emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
+        if theme:
+            base_title = rnd.choice(theme["titles"])
+            if clean_handle and not clean_handle.lower() in base_title.lower():
+                updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
+            else:
+                updated["title"] = f"{base_title}{emoji}"[:90]
+            chat_quote = _pick_chat_comment(chat_samples)
+            if chat_quote:
+                ig["text"] = chat_quote
+            else:
+                ig["text"] = rnd.choice(theme["ig_comments"]).format(who=who_label)
+        else:
+            chat_quote = _pick_chat_comment(chat_samples)
+            if chat_quote:
+                ig["text"] = chat_quote
+
+    updated["ig_comment"] = ig
+    tags = GTA6_TAGS if game in ("gta6", "gta") else GENERIC_TAGS
+    credit_line = f"Credit: @{clean_handle} (go follow!)" if clean_handle else ""
+    updated["description"] = "\n".join(
+        x for x in [updated["title"], credit_line, "", " ".join(tags)] if x is not None
+    )
+    return updated

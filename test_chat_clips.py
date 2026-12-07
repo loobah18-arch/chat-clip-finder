@@ -4,6 +4,7 @@ Comprehensive test suite for Chat Clip Finder (both Node.js and Python implement
 """
 
 import unittest
+from unittest import mock
 import json
 import subprocess
 import tempfile
@@ -179,6 +180,63 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertNotEqual(a["title"], b["title"])
         self.assertIn("GTA6", a["tags"])
         self.assertEqual(a["credit"], "@kai")
+
+    def test_ground_to_clip_matches_heist_scene_and_avoids_wrong_pronouns(self):
+        from ccf import titles
+        meta = titles.make(1, "game", "", "EmmaLayneToo", "gta6")
+        words = [
+            {"w": "we", "s": 1.0, "e": 1.2},
+            {"w": "just", "s": 1.2, "e": 1.4},
+            {"w": "cut", "s": 1.4, "e": 1.6},
+            {"w": "the", "s": 1.6, "e": 1.7},
+            {"w": "container", "s": 1.7, "e": 2.1},
+            {"w": "lock", "s": 2.1, "e": 2.4},
+            {"w": "and", "s": 2.4, "e": 2.6},
+            {"w": "stole", "s": 2.6, "e": 2.9},
+            {"w": "a", "s": 2.9, "e": 3.0},
+            {"w": "supercar", "s": 3.0, "e": 3.5},
+        ]
+        chats = [
+            {"author": "nightbot", "text": "!discord join now"},
+            {"author": "viewer1", "text": "no way she actually stole the whole supercar 💀"},
+        ]
+        with mock.patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
+            grounded = titles.ground_to_clip(
+                meta,
+                words=words,
+                chat_messages=chats,
+                source_title="Lucia Cosplay - Chapter 4 [Gta6 Day 12] !s",
+                streamer="EmmaLayneToo",
+                game="gta6",
+                kind="game",
+                rank=1,
+            )
+        low_title = grounded["title"].lower()
+        self.assertIn("@emmalaynetoo", low_title)
+        self.assertTrue(any(k in low_title for k in ("container", "car", "heist", "supercar")))
+        self.assertNotIn("physics", low_title)
+        self.assertEqual(grounded["ig_comment"]["text"], "no way she actually stole the whole supercar 💀")
+        self.assertNotIn("folded like laundry", grounded["ig_comment"]["text"].lower())
+
+    def test_ground_to_clip_theme_fallback_without_chat_quote(self):
+        from ccf import titles
+        meta = titles.make(1, "shock", "", "EmmaLayneToo", "gta6")
+        words = [{"w": "unlock", "s": 0.5, "e": 0.9}, {"w": "container", "s": 1.0, "e": 1.5}]
+        with mock.patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
+            grounded = titles.ground_to_clip(
+                meta,
+                words=words,
+                chat_messages=[],
+                source_title="Lucia Cosplay",
+                streamer="EmmaLayneToo",
+                game="gta6",
+                kind="shock",
+                rank=1,
+            )
+        ig_low = grounded["ig_comment"]["text"].lower()
+        self.assertTrue(any(k in ig_low for k in ("container", "car", "vice city", "lock")))
+        self.assertNotIn("he ", ig_low)
+        self.assertNotIn("his ", ig_low)
 
     def test_ass_builder(self):
         from ccf.captions import build_ass

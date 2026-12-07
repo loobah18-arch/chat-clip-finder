@@ -250,26 +250,28 @@ def fetch_subtitles(url, out_dir, cookies=None, proxy=None, lang="en") -> List[D
         ("tv,web_safari,mweb,web", True, True),
     ]
     pattern = f"{prefix}*.vtt"
+    from . import phone_route
     try:
-        for client, use_cookies, use_pot in tiers:
-            cmd = _ytdlp_base(
-                cookies=cookies if use_cookies else None,
-                proxy=proxy,
-                client=client,
-                pot=use_pot,
-                no_cookies=not use_cookies,
-            ) + [
-                "-4", "--ignore-no-formats-error", "--skip-download",
-                "--write-sub", "--write-auto-sub", "--sub-format", "vtt", "--sub-lang", sub_langs,
-                "-o", tmpl, url,
-            ]
-            try:
-                subprocess.run(cmd, capture_output=True, text=True, timeout=75, env=_subprocess_env(proxy))
-            except Exception:
-                continue
-            hits = sorted(out_dir.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
-            if hits:
-                return parse_vtt_cues(hits[0].read_text(encoding="utf-8", errors="ignore"))
+        with phone_route.route_scope():
+            for client, use_cookies, use_pot in tiers:
+                cmd = _ytdlp_base(
+                    cookies=cookies if use_cookies else None,
+                    proxy=proxy,
+                    client=client,
+                    pot=use_pot,
+                    no_cookies=not use_cookies,
+                ) + [
+                    "-4", "--ignore-no-formats-error", "--skip-download",
+                    "--write-sub", "--write-auto-sub", "--sub-format", "vtt", "--sub-lang", sub_langs,
+                    "-o", tmpl, url,
+                ]
+                try:
+                    subprocess.run(cmd, capture_output=True, text=True, timeout=75, env=_subprocess_env(proxy))
+                except Exception:
+                    continue
+                hits = sorted(out_dir.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+                if hits:
+                    return parse_vtt_cues(hits[0].read_text(encoding="utf-8", errors="ignore"))
         return []
     finally:
         for leftover in out_dir.glob(f"{prefix}*"):
@@ -292,40 +294,42 @@ def video_info(url, cookies=None, proxy=None):
     ]
     best: Optional[Dict[str, Any]] = None
     ran_web = False
-    for client, use_cookies, use_pot in attempts:
-        if best and (best.get("chapters") or ran_web):
-            break
-        if use_pot:
-            ran_web = True
-        cmd = _ytdlp_base(
-            cookies=cookies if use_cookies else None,
-            proxy=proxy,
-            client=client,
-            pot=use_pot,
-            no_cookies=not use_cookies,
-        ) + ["-4", "--ignore-no-formats-error", "-J", "--skip-download", url]
-        try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=_subprocess_env(proxy))
-            if out.returncode == 0 and (out.stdout or "").strip():
-                d = json.loads(out.stdout)
-                dur = float(d.get("duration") or 0)
-                desc = d.get("description") or ""
-                chapters = d.get("chapters") or parse_chapters_from_description(desc, dur)
-                info = {
-                    "title": d.get("title", ""),
-                    "channel": d.get("channel") or d.get("uploader") or "",
-                    "duration": dur,
-                    "was_live": bool(d.get("was_live")),
-                    "description": desc,
-                    "chapters": chapters,
-                    "heatmap": d.get("heatmap") or [],
-                    "language": d.get("language") or "",
-                    "tags": d.get("tags") or [],
-                }
-                if not best or len(info["chapters"]) > len(best["chapters"]) or info["heatmap"]:
-                    best = info
-        except Exception:
-            continue
+    from . import phone_route
+    with phone_route.route_scope():
+        for client, use_cookies, use_pot in attempts:
+            if best and (best.get("chapters") or ran_web):
+                break
+            if use_pot:
+                ran_web = True
+            cmd = _ytdlp_base(
+                cookies=cookies if use_cookies else None,
+                proxy=proxy,
+                client=client,
+                pot=use_pot,
+                no_cookies=not use_cookies,
+            ) + ["-4", "--ignore-no-formats-error", "-J", "--skip-download", url]
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=_subprocess_env(proxy))
+                if out.returncode == 0 and (out.stdout or "").strip():
+                    d = json.loads(out.stdout)
+                    dur = float(d.get("duration") or 0)
+                    desc = d.get("description") or ""
+                    chapters = d.get("chapters") or parse_chapters_from_description(desc, dur)
+                    info = {
+                        "title": d.get("title", ""),
+                        "channel": d.get("channel") or d.get("uploader") or "",
+                        "duration": dur,
+                        "was_live": bool(d.get("was_live")),
+                        "description": desc,
+                        "chapters": chapters,
+                        "heatmap": d.get("heatmap") or [],
+                        "language": d.get("language") or "",
+                        "tags": d.get("tags") or [],
+                    }
+                    if not best or len(info["chapters"]) > len(best["chapters"]) or info["heatmap"]:
+                        best = info
+            except Exception:
+                continue
     return best or {
         "title": "", "channel": "", "duration": 0.0, "was_live": False,
         "description": "", "chapters": [], "heatmap": [], "language": "", "tags": [],
@@ -387,48 +391,57 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
         found = _find_media_file(out_path)
         return found or out_path
 
-    # YouTube: Multi-tier cascading fallback (prefers 1080p/720p via tv/web_safari/mobile, falls back cleanly)
+    # YouTube: Multi-tier cascading fallback (prefers 1080p visionos via phone Tailscale, then cookies/bgutil)
     fmt_hd = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/22/b[height>=720]"
     fmt_any = "bestvideo[height<=1080][height>=360]+bestaudio/best[height<=1080][height>=360]/22/18"
-    tiers = [
-        ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True),
-        ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True),
-        ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False),
-        ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False),
-        ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False),
-        ("tv,web_safari,mweb,web", fmt_any, "Tier 5: mp4 fallback tv,web_safari,mweb,web + cookies", True),
-        ("web_safari", fmt_any, "Tier 6: web_safari + bgutil fallback (no cookies)", False),
-    ]
+    from . import phone_route
 
     last_err = None
     section_arg = f"*{hms(start)}-{hms(end)}"
     eff_proxy = proxy or os.environ.get("YOUTUBE_PROXY")
-    for client, fmt, label, use_cookies in tiers:
-        try:
-            print(f"   🔄 Attempting segment download via {label}...", flush=True)
-            cmd = _ytdlp_base(
-                cookies=cookies if use_cookies else None,
-                proxy=eff_proxy,
-                client=client,
-                pot=True,
-                no_cookies=not use_cookies
-            ) + [
-                "-4",
-                "-f", fmt,
-                "--add-metadata",
-                "--download-sections", section_arg,
-                "--merge-output-format", "mp4",
-                "-o", str(out_path),
-                url
-            ]
-            _run(cmd, f"segment download ({client})", timeout=90, env=_subprocess_env(eff_proxy))
-            found = _find_media_file(out_path)
-            if found:
-                print(f"   ✅ Segment downloaded successfully via {client}", flush=True)
-                return found
-        except Exception as e:
-            print(f"   ⚠️ {label} failed: {e}", flush=True)
-            last_err = e
+    with phone_route.route_scope() as phone_on:
+        tiers: List[tuple] = []
+        if phone_on:
+            tiers.extend([
+                ("visionos", fmt_hd, "Phone Tier 0: 1080p visionos (no cookies)", False),
+                ("android_vr", fmt_hd, "Phone Tier 0b: 1080p android_vr (no cookies)", False),
+                ("ios", fmt_any, "Phone Tier 0c: mp4/HLS ios (no cookies)", False),
+            ])
+        tiers.extend([
+            ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True),
+            ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True),
+            ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False),
+            ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False),
+            ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False),
+            ("tv,web_safari,mweb,web", fmt_any, "Tier 5: mp4 fallback tv,web_safari,mweb,web + cookies", True),
+            ("web_safari", fmt_any, "Tier 6: web_safari + bgutil fallback (no cookies)", False),
+        ])
+        for client, fmt, label, use_cookies in tiers:
+            try:
+                print(f"   🔄 Attempting segment download via {label}...", flush=True)
+                cmd = _ytdlp_base(
+                    cookies=cookies if use_cookies else None,
+                    proxy=eff_proxy,
+                    client=client,
+                    pot=True,
+                    no_cookies=not use_cookies
+                ) + [
+                    "-4",
+                    "-f", fmt,
+                    "--add-metadata",
+                    "--download-sections", section_arg,
+                    "--merge-output-format", "mp4",
+                    "-o", str(out_path),
+                    url
+                ]
+                _run(cmd, f"segment download ({client})", timeout=90, env=_subprocess_env(eff_proxy))
+                found = _find_media_file(out_path)
+                if found:
+                    print(f"   ✅ Segment downloaded successfully via {client}", flush=True)
+                    return found
+            except Exception as e:
+                print(f"   ⚠️ {label} failed: {e}", flush=True)
+                last_err = e
 
     raise RuntimeError(f"segment download failed all tiers. Last error: {last_err}")
 

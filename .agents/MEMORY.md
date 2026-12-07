@@ -6,6 +6,6 @@
 - **Upload Target:** Automated uploads publish to the connected YouTube channel (`grandtheftclipper`).
 - **Exact-Due Auto-Restart:** If Candle Gate Layer 0 spacing holds the run, the workflow must calculate remaining seconds, sleep until the exact due time (+60s), and automatically re-dispatch the workflow instead of waiting for tomorrow's cron.
 - **Dual Mode (Streamer Stack + Viceprint Formula):** Supports both Mode A (Streamer Stack with required facecam) and Mode B (Viceprint formula: unbranded 1:1 square centered in 9:16 blurred background, no channel watermark or HUD badges, 1-2 word bold kinetic popping captions, covering **game Easter eggs & hidden secrets** where visuals match narration 1-to-1: keep creator voice when clear on screen, or use AI voice grounded strictly in the clip's real chapter/transcript without fabricated topics).
-- **Network / YouTube Downloads:** Keep CI self-contained (bgutil + cookies + `yt-dlp`); do NOT add Tailscale phone exit-node routing to this repo.
+- **Network / YouTube Downloads:** Route YouTube downloads through the user's phone via Tailscale (`TS_OAUTH_CLIENT_ID` / `TS_OAUTH_SECRET`), falling back cleanly to `bgutil` + `YOUTUBE_COOKIES` when the phone exit node is offline.
 
 - **High-Intelligence Token Optimization (ALWAYS ON):** Permanently enforce token saving protocols across all sessions and turns (~/.agents/rules/token-saving.md). Eliminate pleasantries, filler, and trailing summaries; enforce surgical diffs, line-scoped reads, aggressive batching, and /handoff compaction.

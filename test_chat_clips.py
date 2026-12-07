@@ -728,6 +728,17 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertIn("cut_sec <= 0", inspect.getsource(viceprint.build_viceprint_jumpcuts))
         self.assertIn("tv,web_safari", inspect.getsource(sources.download_section))
 
+        from ccf import phone_route
+        status = {
+            "Peer": {
+                "p1": {"HostName": "phone", "DNSName": "phone.ts.net.", "TailscaleIPs": ["100.68.1.2"], "ExitNodeOption": True, "Online": True},
+                "p2": {"HostName": "laptop", "DNSName": "laptop.ts.net.", "TailscaleIPs": ["100.68.1.3"], "ExitNodeOption": False, "Online": True},
+            }
+        }
+        self.assertEqual(phone_route.resolve_exit_node(status), "100.68.1.2")
+        self.assertTrue(phone_route.is_online(status, "100.68.1.2"))
+        self.assertFalse(phone_route.is_online(status, "100.68.1.99"))
+
     def test_corner_overlay_detects_sliver_overlapping_square(self):
         from unittest.mock import patch
         from ccf import viceprint

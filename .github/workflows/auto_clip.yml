@@ -200,6 +200,7 @@ jobs:
       # scheduled and slot_run runs upload only if repo variable AUTO_UPLOAD is true; timer and manual dispatch upload when upload_to_youtube or from_timer is true
       DO_UPLOAD: ${{ (github.event_name == 'workflow_dispatch' && !inputs.slot_run && (inputs.upload_to_youtube || inputs.from_timer)) || ((github.event_name == 'schedule' || inputs.slot_run) && vars.AUTO_UPLOAD == 'true') }}
       PRIVACY: ${{ (inputs.slot_run && (vars.AUTO_PRIVACY || 'public')) || inputs.privacy || vars.AUTO_PRIVACY || 'public' }}
+      TS_ENABLED: ${{ secrets.TS_OAUTH_CLIENT_ID != '' || secrets.TS_AUTHKEY != '' }}
     steps:
       - name: 🛡️ Launch bgutil PO Token Provider Container
         run: |
@@ -224,7 +225,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fontconfig fonts-montserrat fonts-noto-color-emoji tesseract-ocr
           sudo fc-cache -f 2>/dev/null || true
-          pip install -U yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
+          pip install -U --pre yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
           pip install -r requirements.txt
 
       - name: Cache Whisper model
@@ -281,11 +282,87 @@ jobs:
           [ -z "$URL" ] && URL="https://github.com/lay295/TwitchDownloader/releases/download/1.55.2/TwitchDownloaderCLI-1.55.2-Linux-x64.zip"
           curl -sL -o tdl.zip "$URL" && unzip -o -q tdl.zip && chmod +x TwitchDownloaderCLI || echo "TwitchDownloader unavailable"
 
+      - name: 🔑 Mint short-lived Tailscale key
+        id: tskey
+        if: ${{ env.TS_ENABLED == 'true' }}
+        continue-on-error: true
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+          TS_TAG: ${{ vars.TS_TAG || 'tag:ci' }}
+        run: |
+          set -u
+          if [ -z "${TS_OAUTH_SECRET:-}" ]; then
+            echo "key=$TS_AUTHKEY" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          CID=$(printf '%s' "${TS_OAUTH_CLIENT_ID:-}" | tr -d '[:space:]')
+          SEC=$(printf '%s' "$TS_OAUTH_SECRET" | tr -d '[:space:]')
+          [ -z "$CID" ] && CID=$(printf '%s' "$SEC" | cut -d- -f3)
+          TOKEN_FILE="$RUNNER_TEMP/ts_token.json"
+          CODE=$(curl -sS -o "$TOKEN_FILE" -w '%{http_code}' -d "client_id=$CID" -d "client_secret=$SEC" https://api.tailscale.com/api/v2/oauth/token)
+          echo "OAuth token exchange: HTTP $CODE"
+          if [ "$CODE" != "200" ]; then echo "::warning title=Tailscale OAuth failed::token exchange HTTP $CODE"; exit 1; fi
+          TOKEN=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('access_token',''))" "$TOKEN_FILE")
+          echo "::add-mask::$TOKEN"
+          REQ=$(python3 -c "import json,sys; print(json.dumps({'capabilities':{'devices':{'create':{'reusable':False,'ephemeral':True,'preauthorized':True,'tags':[sys.argv[1]]}}},'expirySeconds':3600,'description':'gh-ccf'}))" "$TS_TAG")
+          KEY_FILE="$RUNNER_TEMP/ts_key.json"
+          CODE=$(curl -sS -o "$KEY_FILE" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$REQ" https://api.tailscale.com/api/v2/tailnet/-/keys)
+          echo "Create auth key ($TS_TAG): HTTP $CODE"
+          if [ "$CODE" != "200" ]; then echo "::warning title=Tailscale key failed::create key HTTP $CODE"; exit 1; fi
+          KEY=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('key',''))" "$KEY_FILE")
+          rm -f "$TOKEN_FILE" "$KEY_FILE"
+          if [ -z "$KEY" ]; then echo "::warning title=Tailscale key empty::empty key returned"; exit 1; fi
+          echo "::add-mask::$KEY"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: 📱 Connect to phone via Tailscale
+        id: ts
+        if: ${{ steps.tskey.outcome == 'success' && steps.tskey.outputs.key != '' }}
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ steps.tskey.outputs.key }}
+          hostname: gh-ccf-${{ github.run_id }}
+          timeout: 1m
+          retry: 2
+
+      - name: 🌐 Resolve phone exit node (Tailscale)
+        id: phone_route
+        if: ${{ steps.ts.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          TS_EXIT_NODE: ${{ vars.TS_EXIT_NODE }}
+        run: |
+          set -u
+          BEFORE=$(curl -s -m 10 https://api.ipify.org || echo "?")
+          read -r NODE STATE <<< "$(python3 -m ccf.phone_route resolve "${TS_EXIT_NODE:-}" || true)" || true
+          NODE="${NODE:-}"; STATE="${STATE:-}"
+          if [ -z "$NODE" ]; then
+            echo "::warning title=Phone offline::No Tailscale exit node found. Using cookies + PO token fallback."
+            exit 0
+          fi
+          if [ "$STATE" != "online" ]; then
+            echo "📱 Exit node $NODE is offline; clipper will wait up to ${PHONE_WAIT_MINUTES:-10} min before falling back."
+            echo "PHONE_EXIT_NODE=$NODE" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if sudo tailscale set --exit-node="$NODE" --exit-node-allow-lan-access=true && sleep 3 \
+             && AFTER=$(curl -s -m 20 https://api.ipify.org) && [ -n "$AFTER" ] && [ "$AFTER" != "$BEFORE" ]; then
+            echo "✅ Phone exit node verified ($BEFORE → $AFTER)"
+            echo "PHONE_EXIT_NODE=$NODE" >> "$GITHUB_ENV"
+            sudo tailscale set --exit-node= || true
+          else
+            echo "::warning title=Phone route failed::Exit node $NODE did not pass traffic; using cookies + PO token fallback."
+            sudo tailscale set --exit-node= || true
+          fi
+
       - name: Find top streams + make Shorts
         env:
           YOUTUBE_PROXY: ${{ secrets.YOUTUBE_PROXY }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YT_PO_TOKEN: ${{ steps.pot_gen.outputs.po_token }}
           YT_VISITOR_DATA: ${{ steps.pot_gen.outputs.visitor_data }}
         run: |

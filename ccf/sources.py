@@ -403,20 +403,23 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
         tiers: List[tuple] = []
         if phone_on:
             tiers.extend([
-                ("visionos", fmt_hd, "Phone Tier 0: 1080p visionos (no cookies)", False),
-                ("android_vr", fmt_hd, "Phone Tier 0b: 1080p android_vr (no cookies)", False),
-                ("ios", fmt_any, "Phone Tier 0c: mp4/HLS ios (no cookies)", False),
+                ("visionos", fmt_hd, "Phone Tier 0: 1080p visionos (no cookies)", False, 35),
+                ("web_safari", fmt_hd, "Phone Tier 0b: 1080p web_safari + bgutil (no cookies)", False, 35),
+                ("android", fmt_any, "Phone Tier 0c: mp4 android (no cookies)", False, 45),
+                ("android_vr", fmt_hd, "Phone Tier 0d: 1080p android_vr (no cookies)", False, 35),
             ])
-        tiers.extend([
-            ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True),
-            ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True),
-            ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False),
-            ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False),
-            ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False),
-            ("tv,web_safari,mweb,web", fmt_any, "Tier 5: mp4 fallback tv,web_safari,mweb,web + cookies", True),
-            ("web_safari", fmt_any, "Tier 6: web_safari + bgutil fallback (no cookies)", False),
-        ])
-        for client, fmt, label, use_cookies in tiers:
+        else:
+            tiers.extend([
+                ("tv,web_safari", fmt_hd, "Tier 1: 1080p tv,web_safari + cookies", True, 45),
+                ("tv,web_safari,mweb,web", fmt_hd, "Tier 1b: 1080p tv,web_safari,mweb,web + bgutil/cookies", True, 45),
+                ("visionos", fmt_hd, "Tier 2: 1080p visionos (no cookies)", False, 35),
+                ("ios", fmt_hd, "Tier 3: 1080p ios HLS (no cookies)", False, 35),
+                ("android_vr", fmt_hd, "Tier 4: 1080p android_vr (no cookies)", False, 35),
+                ("android", fmt_any, "Tier 5: mp4 android (no cookies)", False, 45),
+                ("tv,web_safari,mweb,web", fmt_any, "Tier 6: mp4 fallback tv,web_safari,mweb,web + cookies", True, 45),
+                ("web_safari", fmt_any, "Tier 7: web_safari + bgutil fallback (no cookies)", False, 35),
+            ])
+        for client, fmt, label, use_cookies, step_timeout in tiers:
             try:
                 print(f"   🔄 Attempting segment download via {label}...", flush=True)
                 cmd = _ytdlp_base(
@@ -434,7 +437,7 @@ def download_section(url, start, end, out_path, cookies=None, proxy=None, tdl="T
                     "-o", str(out_path),
                     url
                 ]
-                _run(cmd, f"segment download ({client})", timeout=90, env=_subprocess_env(eff_proxy))
+                _run(cmd, f"segment download ({client})", timeout=step_timeout, env=_subprocess_env(eff_proxy))
                 found = _find_media_file(out_path)
                 if found:
                     print(f"   ✅ Segment downloaded successfully via {client}", flush=True)

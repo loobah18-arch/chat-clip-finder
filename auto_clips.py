@@ -30,6 +30,9 @@ EXIT_NO_CLIPS = 3
 DISCLOSURE = (
     "AI-narrated fan-made highlight short. Footage is credited to its source below."
 )
+CREATOR_DISCLOSURE = (
+    "Gaming Easter egg & secret highlight short. Original commentary and footage credited below."
+)
 
 
 def load_state() -> Dict[str, Any]:
@@ -249,7 +252,7 @@ def produce_viceprint_short(
                     duration=dur, caption_style="viceprint"
                 )
                 title = viceprint._clean_viceprint_title(focus_title, game_key=expected_game)
-                desc = f"{title}\n\n{DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts {game_hashtag} #EasterEggs #Gaming"
+                desc = f"{title}\n\n{CREATOR_DISCLOSURE}\nSource: {cand['url']}\n\n#Shorts {game_hashtag} #EasterEggs #Gaming"
                 tags = viceprint.build_viceprint_tags(title, game_key=expected_game)
                 wc = len(words)
             else:

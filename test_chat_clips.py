@@ -238,6 +238,36 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertNotIn("he ", ig_low)
         self.assertNotIn("his ", ig_low)
 
+    def test_ground_to_clip_spoken_quote_and_groq_mock(self):
+        from ccf import titles
+        meta = titles.make(1, "shock", "", "EmmaLayneToo", "gta6")
+        words = [
+            {"w": "Wait", "s": 0.1, "e": 0.3},
+            {"w": "what", "s": 0.3, "e": 0.5},
+            {"w": "is", "s": 0.5, "e": 0.7},
+            {"w": "that!", "s": 0.7, "e": 1.0},
+        ]
+        with mock.patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
+            q = titles.ground_to_clip(meta, words=words, chat_messages=[], source_title="", streamer="EmmaLayneToo", game="gta6", kind="shock")
+        self.assertIn("Wait what is that", q["title"])
+        self.assertIn("@EmmaLayneToo", q["title"])
+
+        fake_resp = mock.MagicMock()
+        fake_resp.read.return_value = json.dumps({
+            "choices": [{"message": {"content": json.dumps({
+                "title": "She Found THIS Inside the Crate in GTA 6 👀",
+                "ig_comment": "not @emmalaynetoo taking the supercar in 2 seconds 😭🔥",
+                "hook": "WAIT FOR THE CRATE",
+            })}}]
+        }).encode("utf-8")
+        fake_resp.__enter__.return_value = fake_resp
+        with mock.patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=False), \
+             mock.patch("urllib.request.urlopen", return_value=fake_resp):
+            g = titles.ground_to_clip(meta, words=words, chat_messages=[], source_title="Lucia Cosplay", streamer="EmmaLayneToo", game="gta6", kind="shock")
+        self.assertEqual(g["title"], "She Found THIS Inside the Crate in GTA 6 👀")
+        self.assertEqual(g["ig_comment"]["text"], "not @emmalaynetoo taking the supercar in 2 seconds 😭🔥")
+        self.assertEqual(g["hook"], "WAIT FOR THE CRATE")
+
     def test_ass_builder(self):
         from ccf.captions import build_ass
         with tempfile.TemporaryDirectory() as tmpdir:

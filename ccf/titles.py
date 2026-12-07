@@ -192,6 +192,75 @@ SCENE_THEMES = [
             "even the NPCs weren't having it today 💀",
         ],
     },
+    {
+        "name": "stunt_driving",
+        "keywords": (
+            "drive", "driving", "drift", "drifting", "jump", "ramp", "bike",
+            "motorcycle", "boat", "helicopter", "heli", "plane", "jet",
+            "highway", "speed", "fast", "stunt", "wheelie",
+        ),
+        "titles": [
+            "Wait Until This GTA 6 Stunt Actually Lands 🔥",
+            "Driving Like There Are Zero Rules in GTA 6",
+            "Nobody Expected That Escape Move in Vice City 😳",
+        ],
+        "ig_comments": [
+            "not that stunt actually landing on the first try 😭🔥",
+            "driving in Vice City like rent is due in 5 minutes 💀",
+            "the way {who} threaded that gap was illegal 🔥",
+        ],
+    },
+    {
+        "name": "combat_shootout",
+        "keywords": (
+            "shoot", "shooting", "gun", "sniper", "rpg", "fight", "fighting",
+            "punch", "knock", "knocked", "ammo", "headshot", "ambush", "shot",
+        ),
+        "titles": [
+            "That Ambush Went 0 to 100 Fast in GTA 6 🚨",
+            "Wait Until You See How This Fight Ended in GTA 6",
+            "Cleanest Clutch in Vice City Right Now 🔥",
+        ],
+        "ig_comments": [
+            "that went from calm to full action movie in 1 second 😭",
+            "chat really watched a whole movie clutch live 🔥",
+            "the reaction time on that play was unreal 😳",
+        ],
+    },
+    {
+        "name": "glitch_bug",
+        "keywords": (
+            "glitch", "glitched", "bug", "invisible", "stuck", "spawned",
+            "floating", "clipped", "broken", "desync",
+        ),
+        "titles": [
+            "GTA 6 Just Broke Reality on Live Stream 💀",
+            "Wait... How Did That Even Happen in GTA 6? 😳",
+            "Even the Game Didn't Know What to Do Here 💀",
+        ],
+        "ig_comments": [
+            "nah the game engine just gave up right there 💀",
+            "not the day-one Vice City glitch hitting mid-mission 😭",
+            "Rockstar definitely didn't test for whatever just happened 😳",
+        ],
+    },
+    {
+        "name": "dialogue_cutscene",
+        "keywords": (
+            "cutscene", "lucia", "jason", "dialogue", "mission", "chapter",
+            "cosplay", "story", "talking", "voice",
+        ),
+        "titles": [
+            "Wait Until You Hear What Just Happened in GTA 6 😳",
+            "This GTA 6 Scene Caught Everyone Off Guard 💀",
+            "When the Stream Reacts at the Exact Right Second 🔥",
+        ],
+        "ig_comments": [
+            "not the timing lining up with the cutscene like that 😭💀",
+            "chat lost it the exact millisecond that happened 🔥",
+            "the reaction made this scene 10x funnier 💀",
+        ],
+    },
 ]
 
 _BANNED_UNGROUNDED = (
@@ -307,58 +376,90 @@ def _match_theme(context_text):
     return best_theme if best_hits >= 1 else None
 
 
+def _extract_punchy_quote(transcript_text):
+    """Pull a short, punchy 3-7 word spoken reaction from Whisper transcript if present."""
+    if not transcript_text:
+        return ""
+    sentences = [s.strip() for s in re.split(r"[.!?]+", transcript_text) if s.strip()]
+    best = ""
+    for sent in sentences:
+        words = re.findall(r"[A-Za-z0-9']+", sent)
+        if 3 <= len(words) <= 7:
+            low = sent.lower()
+            if any(k in low for k in ("wait", "what", "no way", "bro", "oh my", "why", "how", "hold", "stop", "look", "actually", "literally")):
+                return " ".join(words)
+            if not best:
+                best = " ".join(words)
+    return best
+
+
+def _pronoun_hint(transcript_text, chat_samples, source_title):
+    """Detect pronoun cues in chat/transcript so LLM/fallback never misgenders."""
+    low = f"{transcript_text} {' '.join(chat_samples)} {source_title}".lower()
+    if re.search(r"\b(she|her|hers|girl|queen|lucia cosplay)\b", low):
+        return "she/her (do NOT use he/him)"
+    if re.search(r"\b(he|him|his)\b", low):
+        return "he/him"
+    return "neutral (use streamer @handle or gender-neutral wording; do NOT guess he/she)"
+
+
 def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
-    """Use Groq LLM (when GROQ_API_KEY is set) to write clip-accurate title & IG comment."""
+    """Use Groq LLM (when GROQ_API_KEY is set) to write viral, clip-accurate title, hook & IG comment."""
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
     if not api_key or (not transcript_text and not chat_samples and not source_title):
         return None
     handle = f"@{streamer.lstrip('@')}" if streamer else "the streamer"
+    pronouns = _pronoun_hint(transcript_text, chat_samples, source_title)
     prompt = (
-        "You write metadata for a gaming YouTube Short.\n"
+        "You are a viral YouTube Shorts & Instagram Reels copywriter for gaming clips.\n"
+        "GOAL: Write a scroll-stopping, trendy title, short hook, and top-pinned IG comment that match THIS EXACT CLIP.\n"
         "STRICT RULES:\n"
-        "1. Base the title and Instagram comment ONLY on what actually happens in the transcript, chat messages, and stream title below.\n"
-        "2. NEVER invent events (do NOT mention physics fails, 'folded like laundry', '5 stars', or 'paused the game' unless actually in the transcript/chat).\n"
-        "3. Do NOT assume gender pronouns ('he/him/his/man') unless explicitly present in the transcript or chat; prefer the streamer's handle or gender-neutral wording.\n"
-        "4. Keep title <= 72 chars. Keep ig_comment <= 92 chars, casual lowercase social-comment vibe with 1-2 emojis.\n"
-        "5. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\"}\n\n"
+        "1. Ground every detail ONLY in the spoken transcript, viewer chat, and stream title below.\n"
+        "2. Create curiosity gap or punchline (e.g. 'Wait Until @handle Opens This Crate in GTA 6 👀' or 'She Actually Stole the Supercar Like Nothing Happened 🔥'). Never write dry boring summaries.\n"
+        "3. NEVER invent fake events (no 'physics fail', 'folded like laundry', '5 stars', or 'paused the game' unless explicitly in transcript/chat).\n"
+        f"4. Pronouns cue: {pronouns}.\n"
+        "5. Constraints: title <= 68 chars (include 1 catchy emoji); ig_comment <= 92 chars (authentic trendy Reels/TikTok comment vibe, lowercase, 1-2 emojis); hook <= 28 chars (ALL CAPS 3-5 words).\n"
+        "6. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\", \"hook\": \"...\"}\n\n"
         f"Game: {game}\n"
         f"Streamer: {handle}\n"
         f"Stream title: {source_title[:120]}\n"
         f"Spoken transcript: {transcript_text[:900]}\n"
         f"Viewer chat during spike: {' | '.join(chat_samples[:10])}\n"
     )
-    body = json.dumps({
-        "model": "llama-3.1-8b-instant",
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.4,
-        "max_tokens": 160,
-        "response_format": {"type": "json_object"},
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        "https://api.groq.com/openai/v1/chat/completions",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "chat-clip-finder/1.0",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        content = data["choices"][0]["message"]["content"]
-        parsed = json.loads(content)
-        title = re.sub(r"\s+", " ", str(parsed.get("title", "")).strip())[:90]
-        comment = re.sub(r"\s+", " ", str(parsed.get("ig_comment", "")).strip())[:100]
-        low_combined = f"{title} {comment}".lower()
-        low_ctx = f"{transcript_text} {' '.join(chat_samples)}".lower()
-        if any(bad in low_combined and bad not in low_ctx for bad in _BANNED_UNGROUNDED):
-            return None
-        if title and comment:
-            return {"title": title, "ig_comment": comment}
-    except Exception:
-        return None
+    low_ctx = f"{transcript_text} {' '.join(chat_samples)}".lower()
+    for model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
+        body = json.dumps({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.65,
+            "max_tokens": 180,
+            "response_format": {"type": "json_object"},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "chat-clip-finder/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            content = data["choices"][0]["message"]["content"]
+            parsed = json.loads(content)
+            title = re.sub(r"\s+", " ", str(parsed.get("title", "")).strip())[:90]
+            comment = re.sub(r"\s+", " ", str(parsed.get("ig_comment", "")).strip())[:100]
+            hook = re.sub(r"\s+", " ", str(parsed.get("hook", "")).strip()).upper()[:32]
+            low_combined = f"{title} {comment}".lower()
+            if any(bad in low_combined and bad not in low_ctx for bad in _BANNED_UNGROUNDED):
+                continue
+            if title and comment:
+                return {"title": title, "ig_comment": comment, "hook": hook}
+        except Exception:
+            continue
     return None
 
 
@@ -380,14 +481,17 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
     if llm_pick:
         updated["title"] = llm_pick["title"]
         ig["text"] = llm_pick["ig_comment"]
+        if llm_pick.get("hook"):
+            updated["hook"] = llm_pick["hook"]
     else:
         context = " ".join(x for x in [transcript_text, " ".join(chat_samples), source_title] if x)
         theme = _match_theme(context)
         rnd = random.Random(rank + len(transcript_text))
         emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
+        quote = _extract_punchy_quote(transcript_text)
         if theme:
             base_title = rnd.choice(theme["titles"])
-            if clean_handle and not clean_handle.lower() in base_title.lower():
+            if clean_handle and clean_handle.lower() not in base_title.lower():
                 updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
             else:
                 updated["title"] = f"{base_title}{emoji}"[:90]
@@ -396,6 +500,13 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
                 ig["text"] = chat_quote
             else:
                 ig["text"] = rnd.choice(theme["ig_comments"]).format(who=who_label)
+        elif quote:
+            game_tag = "GTA 6" if game in ("gta6", "gta") else "Stream"
+            prefix = f"@{clean_handle} " if clean_handle else ""
+            updated["title"] = f"\"{quote}\" — {prefix}in {game_tag}{emoji}"[:90]
+            chat_quote = _pick_chat_comment(chat_samples)
+            if chat_quote:
+                ig["text"] = chat_quote
         else:
             chat_quote = _pick_chat_comment(chat_samples)
             if chat_quote:

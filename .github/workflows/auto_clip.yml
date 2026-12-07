@@ -299,18 +299,20 @@ jobs:
           CID=$(printf '%s' "${TS_OAUTH_CLIENT_ID:-}" | tr -d '[:space:]')
           SEC=$(printf '%s' "$TS_OAUTH_SECRET" | tr -d '[:space:]')
           [ -z "$CID" ] && CID=$(printf '%s' "$SEC" | cut -d- -f3)
-          RESP=$(curl -s -w '\n%{http_code}' -d "client_id=$CID" -d "client_secret=$SEC" https://api.tailscale.com/api/v2/oauth/token)
-          CODE=$(echo "$RESP" | tail -1); BODY=$(echo "$RESP" | sed '$d')
+          TOKEN_FILE="$RUNNER_TEMP/ts_token.json"
+          CODE=$(curl -sS -o "$TOKEN_FILE" -w '%{http_code}' -d "client_id=$CID" -d "client_secret=$SEC" https://api.tailscale.com/api/v2/oauth/token)
           echo "OAuth token exchange: HTTP $CODE"
           if [ "$CODE" != "200" ]; then echo "::warning title=Tailscale OAuth failed::token exchange HTTP $CODE"; exit 1; fi
-          TOKEN=$(echo "$BODY" | jq -r .access_token)
+          TOKEN=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('access_token',''))" "$TOKEN_FILE")
           echo "::add-mask::$TOKEN"
-          REQ=$(jq -nc --arg t "$TS_TAG" '{capabilities:{devices:{create:{reusable:false,ephemeral:true,preauthorized:true,tags:[$t]}}},expirySeconds:3600,description:"gh-ccf"}')
-          RESP=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$REQ" https://api.tailscale.com/api/v2/tailnet/-/keys)
-          CODE=$(echo "$RESP" | tail -1); BODY=$(echo "$RESP" | sed '$d')
+          REQ=$(python3 -c "import json,sys; print(json.dumps({'capabilities':{'devices':{'create':{'reusable':False,'ephemeral':True,'preauthorized':True,'tags':[sys.argv[1]]}}},'expirySeconds':3600,'description':'gh-ccf'}))" "$TS_TAG")
+          KEY_FILE="$RUNNER_TEMP/ts_key.json"
+          CODE=$(curl -sS -o "$KEY_FILE" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$REQ" https://api.tailscale.com/api/v2/tailnet/-/keys)
           echo "Create auth key ($TS_TAG): HTTP $CODE"
           if [ "$CODE" != "200" ]; then echo "::warning title=Tailscale key failed::create key HTTP $CODE"; exit 1; fi
-          KEY=$(echo "$RESP" | jq -r .key)
+          KEY=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('key',''))" "$KEY_FILE")
+          rm -f "$TOKEN_FILE" "$KEY_FILE"
+          if [ -z "$KEY" ]; then echo "::warning title=Tailscale key empty::empty key returned"; exit 1; fi
           echo "::add-mask::$KEY"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
 

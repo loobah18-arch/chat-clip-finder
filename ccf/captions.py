@@ -239,20 +239,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ev.append(f"Dialogue: 2,{_ts(0)},{_ts(duration)},IGText,,0,0,0,,{{\\pos({card_x + 720},{card_y + 158})}}"
                   f"{{\\fs26\\c&H002424ED&}}♥ {{\\fs24\\b0\\c&H00777777&}}{likes}")
 
-    # Story-arc stage HUD badges (woo's clips benchmark format for stream stack clips)
-    if duration >= 25.0 and style != "viceprint":
-        t_hook = min(4.5, duration * 0.10)
-        t_setup = duration * 0.52
-        t_climax = duration * 0.78
-        stages = [
-            (0.0, t_hook, "[ 01 · THE HOOK ]"),
-            (t_hook, t_setup, "[ 02 · THE SETUP ]"),
-            (t_setup, t_climax, "[ 03 · THE CLIMAX ]"),
-            (t_climax, duration, "[ 04 · THE PAYOFF ]"),
-        ]
-        for s_t, e_t, label in stages:
-            ev.append(f"Dialogue: 3,{_ts(s_t)},{_ts(e_t)},Badge,,0,0,0,,  {label}  ")
-
     credit = _clean(credit or "")
     if credit and style != "viceprint":
         ev.append(f"Dialogue: 0,{_ts(0)},{_ts(duration)},Credit,,0,0,0,,{{\\fad(200,0)\\alpha&H30&}}{credit}")

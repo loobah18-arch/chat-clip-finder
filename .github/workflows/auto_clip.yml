@@ -258,23 +258,37 @@ jobs:
             echo "visitor_data=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: YouTube cookies (from repo secret)
+      - name: YouTube cookies (from repo secrets)
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+          # Optional second login. Cookies expire after weeks, so a stale primary set
+          # falls back to this backup instead of failing the run.
+          YOUTUBE_COOKIES_2: ${{ secrets.YOUTUBE_COOKIES_2 }}
         run: |
-          if [ -n "${YOUTUBE_COOKIES:-}" ]; then
-            python3 - <<'PY'
+          python3 - <<'PY'
           import os
           from ccf.cookie_manager import CookieManager
-          raw = os.environ.get("YOUTUBE_COOKIES", "").strip()
-          if raw:
-              CookieManager.export_cookie_file(raw, "youtube_cookies.txt")
+
+          candidates = [("primary", os.environ.get("YOUTUBE_COOKIES", "")),
+                        ("backup", os.environ.get("YOUTUBE_COOKIES_2", ""))]
+          candidates = [(name, raw.strip()) for name, raw in candidates if raw.strip()]
+          chosen = None
+          for name, raw in candidates:
               info = CookieManager.validate_cookies_content(CookieManager.decode_cookie_data(raw))
-              print(f"🍪 Exported youtube_cookies.txt (valid={info['valid']}, expired={info['expired_count']})")
+              print(f"🍪 {name} cookies: valid={info['valid']}, expired={info['expired_count']}")
+              if info["valid"] and info["expired_count"] == 0:
+                  chosen = (name, raw)
+                  break
+              if chosen is None:
+                  chosen = (name, raw)  # best effort if nothing is clean
+          if chosen:
+              CookieManager.export_cookie_file(chosen[1], "youtube_cookies.txt")
+              print(f"🍪 Exported youtube_cookies.txt from {chosen[0]} cookies")
+              if chosen[0] != "primary":
+                  print("::warning title=Using backup YouTube cookies::The primary cookie set is invalid or expired; the backup set is being used. Refresh YOUTUBE_COOKIES when you can.")
+          else:
+              print("No YOUTUBE_COOKIES secret: YouTube may ask to sign in")
           PY
-          else
-            echo "No YOUTUBE_COOKIES secret: YouTube may ask to sign in"
-          fi
 
       - name: Download TwitchDownloaderCLI
         run: |

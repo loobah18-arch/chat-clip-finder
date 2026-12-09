@@ -105,19 +105,13 @@ class TestSlotStatusAndWait(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertEqual(clock.slept, [])
 
-    def test_due_ok_only_within_todays_window(self):
-        now = utc(2026, 12, 3, 17, 5)
-        self.assertTrue(us.due_ok("2026-12-03T18:05:00Z", now))
-        self.assertTrue(us.due_ok("2026-12-03T18:20:00Z", now))
-        self.assertFalse(us.due_ok("2026-12-03T18:21:00Z", now))
-        self.assertFalse(us.due_ok("2026-12-04T03:00:00Z", now))
-        self.assertFalse(us.due_ok("", now))
-        # EDT
-        self.assertTrue(us.due_ok("2026-07-15T17:00:00Z", utc(2026, 7, 15, 16)))
-        self.assertFalse(us.due_ok("2026-07-15T18:00:00Z", utc(2026, 7, 15, 16)))
 
-
-CRONS = {"23 15 * * *": (15, 23), "47 15 * * *": (15, 47), "23 16 * * *": (16, 23), "47 16 * * *": (16, 47)}
+# Frequent quick check-ups: every 10 min, 14:07-18:57 UTC. They span both the
+# EDT (14:00-17:25) and EST (15:00-18:25) pre-slot windows; checks outside a
+# day's window exit in seconds and the next check tries again.
+CHECK_HOURS = (14, 15, 16, 17, 18)
+CHECK_MINUTES = (7, 17, 27, 37, 47, 57)
+CHECK_TIMES = [(h, m) for h in CHECK_HOURS for m in CHECK_MINUTES]
 
 
 def _hist(path, *stamps):
@@ -127,10 +121,12 @@ def _hist(path, *stamps):
 
 
 class TestYearOfDailySlots(unittest.TestCase):
-    """Simulate every day 2026-01-01..2027-12-31 with all four off-the-hour crons
+    """Simulate every day 2026-01-01..2027-12-31 with the frequent quick checks
     (each delayed 0-30 min by GitHub, runs serialized by the workflow concurrency
-    group): exactly one run per day uploads, at 1:00 PM ET, the 20h floor never
-    blocks it, and every later run that day is skipped by the same-day dedupe."""
+    group): the check-ups that are too early or spacing-held exit in seconds,
+    a later check starts the render, exactly one upload happens per day at (or
+    just after) 1:00 PM ET, and every later check that day is skipped by the
+    same-day dedupe."""
 
     def test_every_day_including_dst(self):
         gate = CandleGate(state_file=Path(tempfile.mkdtemp()) / "s.json")
@@ -143,27 +139,29 @@ class TestYearOfDailySlots(unittest.TestCase):
             busy_until = None
             while d <= date(2027, 12, 31):
                 day_uploads = 0
-                for i, (h, m) in enumerate(sorted(CRONS.values())):
+                for i, (h, m) in enumerate(sorted(CHECK_TIMES)):
                     fire = utc(d.year, d.month, d.day, h, m) + timedelta(minutes=(d.toordinal() + i * 7) % 31)
                     start = max(fire, busy_until) if busy_until else fire
                     dec = us.clock_decision(start, [hist])
-                    self.assertFalse(dec["handoff"], (d, start))
                     if not dec["ok"]:
                         if day_uploads:
                             self.assertIn("already uploaded", dec["reason"], (d, start))
                         busy_until = start + timedelta(minutes=2)
                         continue
+                    if not decide(hist, start, max_inline_wait_hours=0.0)["proceed"]:
+                        # Spacing floor still holds: exit in seconds, next check retries.
+                        busy_until = start + timedelta(minutes=2)
+                        continue
                     self.assertEqual(day_uploads, 0, (d, start))  # never a second accepted run
-                    if last_upload is not None:
-                        self.assertTrue(decide(hist, start, max_inline_wait_hours=0.0)["proceed"], (d, start, last_upload))
-                    clock = FakeClock(start + timedelta(minutes=15 + (d.toordinal() % 3) * 15))
+                    render = timedelta(minutes=15 + (d.toordinal() % 3) * 15)
+                    clock = FakeClock(start + render)
                     res = us.wait_for_slot(now_fn=clock, sleep_fn=clock.sleep, log=lambda *_: None)
                     self.assertTrue(res["ok"])
                     local = clock.now.astimezone(us.SLOT_TZ)
-                    self.assertEqual((local.hour, local.minute, local.date()), (13, 0, d), d)
+                    self.assertEqual(local.date(), d, (d, start))
                     if last_upload is not None:
                         elapsed = (clock.now - last_upload).total_seconds() / 3600
-                        self.assertGreaterEqual(elapsed, 22.9, d)
+                        self.assertGreaterEqual(elapsed, MIN_UPLOAD_SPACING_HOURS, (d, start))
                         self.assertTrue(gate.evaluate_upload_spacing(elapsed)["can_upload"], d)
                     last_upload = clock.now
                     _hist(hist, last_upload)
@@ -174,33 +172,39 @@ class TestYearOfDailySlots(unittest.TestCase):
                 d += timedelta(days=1)
         self.assertEqual(len(uploads), 730)
 
-    def test_floor_is_below_worst_case_slot_gap(self):
-        # earliest accepted cron pre-flight: 15:23 UTC on the spring-forward day
-        # (11:23 EDT) after a prior upload 20 min late at 18:20 UTC -> ~21h03m
+    def test_floor_survives_the_spring_forward_gap(self):
+        # Spring forward: the window opens 3h before the 1 PM EDT slot (14:00 UTC),
+        # only ~19h40m after a previous upload 20 min late at 18:20 UTC. The floor
+        # holds the first couple of checks, then a later quick check starts normally.
         self.assertLessEqual(MIN_UPLOAD_SPACING_HOURS, 21.0)
         # but still blocks a second upload the same day
         self.assertGreater(MIN_UPLOAD_SPACING_HOURS, 12.0)
 
 
 class TestClockDecision(unittest.TestCase):
-    def test_all_four_crons_inside_window_est_and_edt(self):
+    def test_checks_cover_both_windows(self):
         for day in (date(2026, 12, 3), date(2026, 7, 15), date(2026, 3, 8), date(2026, 11, 1)):
-            for h, m in CRONS.values():
-                for delay in (0, 30):
-                    t = utc(day.year, day.month, day.day, h, m) + timedelta(minutes=delay)
-                    dec = us.clock_decision(t)
-                    self.assertEqual(dec["state"], "run", (day, h, m, delay))
+            for delay in (0, 30):
+                runs = [utc(day.year, day.month, day.day, h, m) + timedelta(minutes=delay)
+                        for h, m in CHECK_TIMES]
+                accepted = [t for t in runs if us.clock_decision(t)["state"] == "run"]
+                self.assertTrue(accepted, (day, delay))
+                # every accepted check starts inside [slot-3h, slot+20m+5m]
+                slot = us.slot_for(accepted[0])
+                for t in accepted:
+                    self.assertGreaterEqual(t, slot - us.PRE_SLOT_WINDOW, (day, delay, t))
+                    self.assertLessEqual(t, slot + us.SLOT_TOLERANCE + us.LATE_START_GRACE, (day, delay, t))
 
     def test_window_bounds_est(self):
         # slot 18:00 UTC (1 PM EST); window 15:00 .. 18:25 UTC
-        self.assertEqual(us.clock_decision(utc(2026, 12, 4, 14, 59))["state"], "handoff")
+        self.assertEqual(us.clock_decision(utc(2026, 12, 4, 14, 59))["state"], "early")
         self.assertEqual(us.clock_decision(utc(2026, 12, 4, 15, 0))["state"], "run")
         self.assertEqual(us.clock_decision(utc(2026, 12, 4, 18, 25))["state"], "run")
         late = us.clock_decision(utc(2026, 12, 4, 18, 26))
-        self.assertEqual((late["state"], late["ok"], late["handoff"]), ("skip", False, False))
+        self.assertEqual((late["state"], late["ok"]), ("skip", False))
 
     def test_window_bounds_edt(self):
-        self.assertEqual(us.clock_decision(utc(2026, 7, 15, 13, 59))["state"], "handoff")
+        self.assertEqual(us.clock_decision(utc(2026, 7, 15, 13, 59))["state"], "early")
         self.assertEqual(us.clock_decision(utc(2026, 7, 15, 14, 0))["state"], "run")
         self.assertEqual(us.clock_decision(utc(2026, 7, 15, 17, 26))["state"], "skip")
 
@@ -212,52 +216,31 @@ class TestClockDecision(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(clock.now, utc(2026, 12, 4, 18))
 
-    def test_timer_due_at_end_of_window_still_runs(self):
-        # due_ok allows a re-check due at slot+20; the timer adds 60s and the runner queues
-        due = utc(2026, 12, 3, 18, 20)
-        self.assertTrue(us.due_ok(due, utc(2026, 12, 3, 17, 5)))
-        self.assertEqual(us.clock_decision(due + timedelta(minutes=3))["state"], "run")
-
-    def test_dec4_early_run_hands_off_and_chains_onto_the_slot(self):
-        # Dec 4: GitHub started the run at ~08:54 UTC (03:54 EST), 9h early
-        now = utc(2026, 12, 4, 8, 54)
-        dec = us.clock_decision(now)
-        self.assertEqual(dec["state"], "handoff")
-        self.assertTrue(dec["handoff"])
-        self.assertFalse(dec["ok"])
-        self.assertEqual(dec["handoff_at"], "2026-12-04T17:00:00Z")  # noon EST
-        self.assertEqual(dec["handoff_seconds"], 8 * 3600 + 6 * 60)
-        hops = 0
-        while dec["state"] == "handoff":
-            hops += 1
-            self.assertLessEqual(hops, 3)
-            # exact_due_timer: sleep min(wait, cap), dispatch, the new run starts ~1 min later
-            now += timedelta(seconds=min(dec["handoff_seconds"], us.TIMER_MAX_SLEEP_SECONDS) + 60)
-            dec = us.clock_decision(now)
-        self.assertEqual(hops, 2)
-        self.assertEqual(dec["state"], "run")
-        clock = FakeClock(now + timedelta(minutes=40))  # render
+    def test_early_check_exits_in_seconds_then_a_later_check_runs(self):
+        # Dec 4: GitHub started a run at ~08:54 UTC (03:54 EST), 9h early.
+        early = us.clock_decision(utc(2026, 12, 4, 8, 54))
+        self.assertEqual(early["state"], "early")
+        self.assertFalse(early["ok"])
+        # A quick check needs no sleeping: the next in-window cron simply runs.
+        delay = us.clock_decision(utc(2026, 12, 4, 15, 7))
+        self.assertEqual(delay["state"], "run")
+        self.assertTrue(delay["ok"])
+        clock = FakeClock(utc(2026, 12, 4, 15, 7) + timedelta(minutes=40))  # render
         self.assertTrue(us.wait_for_slot(now_fn=clock, sleep_fn=clock.sleep, log=lambda *_: None)["ok"])
         self.assertEqual(clock.now, utc(2026, 12, 4, 18))
 
-    def test_handoff_edt_targets_noon_edt(self):
-        dec = us.clock_decision(utc(2026, 7, 15, 9, 0))
-        self.assertEqual(dec["handoff_at"], "2026-07-15T16:00:00Z")
-        self.assertEqual(dec["handoff_seconds"], 7 * 3600)
+    def test_early_edt_check_exits_until_the_window_opens(self):
+        dec = us.clock_decision(utc(2026, 7, 15, 9, 0))  # 5 AM EDT, 8h early
+        self.assertEqual((dec["state"], dec["ok"]), ("early", False))
+        self.assertEqual(us.clock_decision(utc(2026, 7, 15, 14, 7))["state"], "run")
 
-    def test_timer_hop_fits_the_job_timeout(self):
-        self.assertLessEqual(us.TIMER_MAX_SLEEP_SECONDS + 600, 360 * 60)
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn(f"MAX_SLEEP={us.TIMER_MAX_SLEEP_SECONDS}", text)
-
-    def test_no_handoff_when_already_uploaded_today(self):
+    def test_no_second_upload_when_already_done_today(self):
         with tempfile.TemporaryDirectory() as d:
-            # something already went up at 1 AM EST today; a 03:54 EST early run must not hand off
+            # something already went up at 1 AM EST today; later checks must skip
             hist = _hist(Path(d) / "h.json", utc(2026, 12, 4, 6, 0))
             dec = us.clock_decision(utc(2026, 12, 4, 8, 54), [hist])
-            self.assertEqual(dec["state"], "skip")
-            self.assertFalse(dec["handoff"])
-            self.assertEqual(dec["handoff_seconds"], 0)
+            self.assertEqual((dec["state"], dec["ok"]), ("skip", False))
+            self.assertEqual(us.clock_decision(utc(2026, 12, 4, 16, 0), [hist])["state"], "skip")
 
     def test_same_day_uses_new_york_calendar_day(self):
         with tempfile.TemporaryDirectory() as d:
@@ -286,13 +269,11 @@ class TestClockDecision(unittest.TestCase):
                 self.assertEqual(us.main(["upload_slot.py", "clock", "--history", str(Path(d) / "none.json")]), 0)
             keys = dict(line.split("=", 1) for line in out.read_text().splitlines())
             self.assertIn(keys["ok"], {"true", "false"})
-            self.assertIn(keys["handoff"], {"true", "false"})
-            self.assertTrue(keys["handoff_seconds"].isdigit())
-            self.assertIn("handoff_at", keys)
+            self.assertIn(keys["state"], {"run", "early", "skip"})
 
 
 class TestNoDoubleUploadCronAndDispatch(unittest.TestCase):
-    """A cron run and a slot_run (or timer) dispatch on the same ET day upload once."""
+    """A cron check and a slot_run (or legacy timer) dispatch on the same ET day upload once."""
 
     def _uploader(self, history, also=(), upload_ids=("vid1",)):
         calls = []
@@ -322,7 +303,6 @@ class TestNoDoubleUploadCronAndDispatch(unittest.TestCase):
             for later in (utc(2026, 12, 4, 18, 10), utc(2026, 12, 4, 16, 47), utc(2026, 12, 4, 23, 0)):
                 dec = us.clock_decision(later, [hist])
                 self.assertFalse(dec["ok"], later)
-                self.assertFalse(dec["handoff"], later)
             # next ET day is open again
             self.assertTrue(us.clock_decision(utc(2026, 12, 5, 15, 23), [hist])["ok"])
 
@@ -430,10 +410,11 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.wf = yaml.safe_load(self.text)
         self.on = self.wf.get("on", self.wf.get(True))
 
-    def test_crons_off_the_hour(self):
+    def test_crons_are_frequent_quick_checks(self):
         crons = [c["cron"] for c in self.on["schedule"]]
-        self.assertEqual(set(crons), set(CRONS))
-        self.assertTrue(all(not c.startswith("0 ") for c in crons))
+        expected = [f"{','.join(str(m) for m in CHECK_MINUTES)} {h} * * *" for h in CHECK_HOURS]
+        self.assertEqual(crons, expected)
+        self.assertTrue(all(int(c.split()[0].split(",")[0]) != 0 for c in crons))
         self.assertNotIn("upload_slot.py cron", self.text)
         self.assertIn("python3 upload_slot.py clock --history upload_history.json", self.text)
 
@@ -455,14 +436,19 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.assertIn("--wait-for-slot", self.text)
         self.assertIn("--also-history", self.text)
         self.assertIn("--max 1", self.text)
-        self.assertIn("timer_ok == 'true'", self.text)
 
-    def test_timer_takes_the_handoff(self):
-        timer = self.wf["jobs"]["exact_due_timer"]
-        self.assertIn("needs.preflight.outputs.handoff == 'true'", timer["if"])
-        self.assertEqual(self.wf["jobs"]["preflight"]["outputs"]["handoff"], "${{ steps.clock.outputs.handoff }}")
-        self.assertIn("-f slot_run=true", self.text)
-        self.assertIn("-f from_timer=true", self.text)
+    def test_no_long_sleeping_job(self):
+        # The fix applied to the other channels: quick check-ups instead of a
+        # timer job that sleeps for hours. A sleeping run looks "in progress"
+        # to the external backup dispatcher, which then skips the day (Dec 8).
+        self.assertEqual(list(self.wf["jobs"]), ["preflight", "auto-clip"])
+        self.assertNotIn("schedule_handoff", self.wf["jobs"])
+        self.assertNotIn("exact_due_timer", self.text)
+        self.assertNotIn("auto_clip_timer", self.text)
+        self.assertNotIn("gh workflow run", self.text)
+        self.assertNotIn("handoff", self.text)
+        self.assertLessEqual(self.wf["jobs"]["preflight"]["timeout-minutes"], 15)
+        self.assertLessEqual(self.wf["jobs"]["auto-clip"]["timeout-minutes"], 360)
 
     def test_runs_serialized(self):
         self.assertEqual(self.wf["concurrency"]["group"], "auto-clip")

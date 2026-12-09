@@ -49,6 +49,43 @@ YT_SEARCHES = [
 ]
 YT_QUERIES = ["gta 6 gameplay", "gta 6 live stream", "gta 6 funny moments", "gta 6 first time playing"]
 
+# Messages yt-dlp prints when YouTube refuses the runner's IP or the cookies.
+# YouTube answers a blocked datacenter IP with a challenge instead of the video;
+# the refusal is IP-wide, not video-specific, so one hit means every other
+# YouTube URL will fail the same way until the run switches to another source
+# (Twitch). A rate-limited runner is often answered with "Video unavailable.
+# This content isn't available." -- sometimes with a curly apostrophe and no
+# 429 line -- so those count as blocks too. Genuinely removed/private videos
+# are excluded below so two dead candidates cannot abort every YouTube source.
+BOT_BLOCK_MARKERS = (
+    "sign in to confirm you",
+    "only images are available for download",
+    "http error 403",
+    "http error 429",
+    "failed to extract any player response",
+    "this content isn",  # matches both ' and the curly apostrophe
+    "video unavailable",
+    "not a bot",
+    "bot check",
+)
+
+UNAVAILABLE_MARKERS = (
+    "removed by the uploader",
+    "private video",
+    "has been terminated",
+    "does not exist",
+    "account associated with this video has been terminated",
+)
+
+
+def is_youtube_bot_block(text: str) -> bool:
+    """True when yt-dlp output shows a runner-wide YouTube refusal (bot check,
+    403/429, or throttled 'Video unavailable'), excluding genuinely dead videos."""
+    low = (text or "").lower()
+    if not any(marker in low for marker in BOT_BLOCK_MARKERS):
+        return False
+    return not any(marker in low for marker in UNAVAILABLE_MARKERS)
+
 
 def _ytdlp_flat(url, n, cookies=None, proxy=None):
     cmd = ["yt-dlp", "--flat-playlist", "-J", "--playlist-end", str(n), "--no-warnings"]
@@ -180,6 +217,25 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
         with urllib.request.urlopen("https://id.twitch.tv/oauth2/token", data=body, timeout=30) as r:
             token = json.load(r)["access_token"]
         games = _twitch_get("games?name=" + urllib.parse.quote(game_name), token, cid).get("data") or []
+        if not games:
+            # Exact names drift (e.g. "Red Dead Redemption 2" vs "Red Dead Redemption II"),
+            # so fall back to category search, then a loose match against the top games.
+            try:
+                games = _twitch_get("search/categories?query=" + urllib.parse.quote(game_name) + "&first=5",
+                                    token, cid).get("data") or []
+            except Exception:
+                games = []
+        if not games:
+            try:
+                needle = re.sub(r"[^a-z0-9]+", " ", game_name.lower()).strip()
+                top = _twitch_get("games/top?first=100", token, cid).get("data") or []
+                games = [
+                    g for g in top
+                    if needle and (needle in re.sub(r"[^a-z0-9]+", " ", g.get("name", "").lower())
+                                   or re.sub(r"[^a-z0-9]+", " ", g.get("name", "").lower()).strip() in needle)
+                ]
+            except Exception:
+                games = []
         if not games:
             print(f"   ! Twitch has no category named {game_name!r} yet", flush=True)
             return []

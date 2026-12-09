@@ -1,23 +1,28 @@
 name: Auto-Clip Top Game Streams
 
 # One upload a day at 1:00 PM US Eastern (New York) +/-20 min, DST-safe.
-# GitHub drops and delays scheduled runs (worst at the top of the hour), so there
-# are four off-the-hour UTC triggers. The clock guard (upload_slot.py clock)
-# accepts any slot-bound run (schedule, slot_run dispatch, from_timer) that starts
-# inside today's pre-slot window, 1 PM ET - 3h .. 1:20 PM ET (+5 min grace):
-#   EST (winter): 10:23, 10:47, 11:23, 11:47 AM ET   EDT (summer): 11:23, 11:47 AM, 12:23, 12:47 PM ET
-# A run more than 3h early hands off to exact_due_timer, which re-dispatches
-# (slot_run=true) at noon ET; a run on an ET day that already has an upload is
-# skipped, so the extra triggers never upload twice. The render runs inside the
-# window and the uploader then waits for 1:00 PM ET (--wait-for-slot) before the
-# Candle Gate and the upload.
+# GitHub drops and delays scheduled runs (worst at the top of the hour), so this
+# workflow runs frequent quick check-ups (every 10 min, 14:07-18:57 UTC). Each
+# check is cheap: the clock guard (upload_slot.py clock) accepts any slot-bound
+# run (schedule, slot_run dispatch, from_timer) that starts inside today's
+# pre-slot window, 1 PM ET - 3h .. 1:20 PM ET (+5 min grace):
+#   EST (winter): 10:00 AM .. 1:25 PM ET   EDT (summer): 11:00 AM .. 2:25 PM ET
+# Before the window (or while the spacing gate holds) a check exits in seconds
+# and the next cron check tries again -- no long-sleeping job. That matters for
+# the external backup dispatcher: it skips a repo whose workflow has a run
+# "in progress", so a sleeping run used to make it skip the whole day (the
+# Dec 8 miss). A run on an ET day that already has an upload is skipped, so the
+# extra triggers never upload twice. The render runs inside the window and the
+# uploader then waits for 1:00 PM ET (--wait-for-slot) before the Candle Gate
+# and the upload.
 # "Run workflow" runs it any time; tick slot_run to run it exactly like a scheduled run.
 on:
   schedule:
-    - cron: '23 15 * * *'
-    - cron: '47 15 * * *'
-    - cron: '23 16 * * *'
-    - cron: '47 16 * * *'
+    - cron: '7,17,27,37,47,57 14 * * *'
+    - cron: '7,17,27,37,47,57 15 * * *'
+    - cron: '7,17,27,37,47,57 16 * * *'
+    - cron: '7,17,27,37,47,57 17 * * *'
+    - cron: '7,17,27,37,47,57 18 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -54,11 +59,11 @@ on:
         type: boolean
         default: false
       from_timer:
-        description: 'Internal: dispatched by exact-due timer (keeps the spacing gate and 1 PM ET slot on)'
+        description: 'Deprecated no-op (kept so in-flight timer dispatches are accepted)'
         type: boolean
         default: false
       slot_run:
-        description: 'Run exactly like a scheduled run (clock window, gate, 1 PM ET slot wait, timer; repo vars, other inputs ignored)'
+        description: 'Run exactly like a scheduled run (clock window, gate, 1 PM ET slot wait; repo vars, other inputs ignored)'
         type: boolean
         default: false
       privacy:
@@ -75,15 +80,14 @@ jobs:
   preflight:
     name: 🕐 1 PM ET slot guard + 🕯️ 20h spacing pre-flight (Layer 0)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Quick check-up: exits in seconds when it is not time yet; GitHub's frequent
+    # crons retry. No job sleeps for hours -- a sleeping run used to make the
+    # external backup dispatcher think an upload was already in progress, so it
+    # skipped the whole day.
+    timeout-minutes: 10
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
-      remaining_seconds: ${{ steps.gate.outputs.remaining_seconds }}
-      due_at: ${{ steps.gate.outputs.due_at }}
-      timer_ok: ${{ steps.slotcheck.outputs.timer_ok }}
-      handoff: ${{ steps.clock.outputs.handoff }}
-      handoff_seconds: ${{ steps.clock.outputs.handoff_seconds }}
-      handoff_at: ${{ steps.clock.outputs.handoff_at }}
+      state: ${{ steps.clock.outputs.state }}
     steps:
       - uses: actions/checkout@v4
 
@@ -91,9 +95,6 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-
-      - name: Install lightweight gate dependencies
-        run: python3 -m pip install --quiet requests google-api-python-client google-auth
 
       - name: Refresh upload history from the branch tip
         # a queued run checks out the sha it was triggered on; read the newest history so
@@ -108,14 +109,19 @@ jobs:
         run: |
           # schedule, slot_run and from_timer runs are slot-bound; other manual runs go straight through
           if [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.slot_run }}" != "true" ] && [ "${{ inputs.from_timer }}" != "true" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"; echo "handoff=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "Trigger: ${{ github.event_name }} '${{ github.event.schedule }}' slot_run=${{ inputs.slot_run }} from_timer=${{ inputs.from_timer }}"
           python3 upload_slot.py clock --history upload_history.json
+
+      - name: Install lightweight gate dependencies
+        # only when this check will actually evaluate the gate; early checks stay seconds-long
+        if: steps.clock.outputs.ok == 'true'
+        run: python3 -m pip install --quiet requests google-api-python-client google-auth
 
       - name: 20-hour upload spacing floor & live Layer 1/2 check (Zero-Sleep)
         id: gate
         env:
-          # manual "Run workflow" clicks always proceed; scheduled runs or exact-due timer check all safety layers
+          # manual "Run workflow" clicks always proceed; scheduled runs (and slot_run / legacy timer) check all safety layers
           PREFLIGHT_BYPASS: ${{ github.event_name != 'schedule' && !inputs.from_timer && !inputs.slot_run }}
           PREFLIGHT_ZERO_SLEEP: '1'
           CLIENT_ID: ${{ secrets.CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
@@ -124,59 +130,6 @@ jobs:
         run: |
           if [ "${{ steps.clock.outputs.ok }}" != "true" ]; then echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           python3 preflight_gate.py
-
-      - name: Can a re-check still make today's 1 PM ET slot?
-        id: slotcheck
-        if: steps.gate.outputs.proceed == 'false' && steps.gate.outputs.due_at != ''
-        run: python3 upload_slot.py due-ok "${{ steps.gate.outputs.due_at }}"
-
-  # When the gate holds, sleep until the exact due time and re-dispatch the pipeline,
-  # but only if that is still no later than today's 1 PM ET slot window (13:20 ET);
-  # otherwise tomorrow's scheduled run takes it, so uploads never drift off the slot.
-  # Also takes the clock guard's hand-off: a slot-bound run that started more than 3h
-  # before the slot (GitHub ran the cron early) sleeps until noon ET and re-dispatches
-  # itself (slot_run=true, or from_timer=true if it was a timer run). A hop is capped at
-  # 5h40m; a longer wait re-dispatches early and the next run hands off again.
-  exact_due_timer:
-    name: ⏰ Re-check When the Gate Clears (same-day 1 PM ET slot only)
-    needs: preflight
-    if: needs.preflight.outputs.handoff == 'true' || (needs.preflight.outputs.proceed == 'false' && needs.preflight.outputs.timer_ok == 'true' && needs.preflight.outputs.remaining_seconds != '' && fromJSON(needs.preflight.outputs.remaining_seconds) > 0)
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    permissions:
-      actions: write
-    concurrency:
-      group: auto-clip-exact-due-timer
-      cancel-in-progress: true
-    steps:
-      - name: ⏳ Sleep until due (${{ needs.preflight.outputs.handoff_at || needs.preflight.outputs.due_at }})
-        env:
-          HANDOFF: ${{ needs.preflight.outputs.handoff }}
-          HANDOFF_SECONDS: ${{ needs.preflight.outputs.handoff_seconds }}
-          REM: ${{ needs.preflight.outputs.remaining_seconds }}
-        run: |
-          if [ "$HANDOFF" = "true" ]; then WAIT=${HANDOFF_SECONDS:-0}; else WAIT=$(( ${REM:-0} + 60 )); fi
-          MAX_SLEEP=20400
-          if [ "$WAIT" -gt "$MAX_SLEEP" ]; then
-            echo "Remaining wait (${WAIT}s) exceeds 5.6h runner cap. Sleeping ${MAX_SLEEP}s then chaining..."
-            sleep "$MAX_SLEEP"
-          else
-            echo "Sleeping ${WAIT}s until ${{ needs.preflight.outputs.handoff_at || needs.preflight.outputs.due_at }}..."
-            [ "$WAIT" -gt 0 ] && sleep "$WAIT" || true
-          fi
-      - name: 🚀 Dispatch the pipeline now
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ needs.preflight.outputs.handoff }}" = "true" ] && [ "${{ inputs.from_timer }}" != "true" ]; then
-            # early schedule / slot_run: re-dispatch as a slot_run, i.e. exactly a scheduled run
-            gh workflow run auto_clip.yml \
-              --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" -f slot_run=true
-          else
-            gh workflow run auto_clip.yml \
-              --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
-              -f upload_to_youtube=true -f from_timer=true -f mode="${{ inputs.mode || vars.AUTO_MODE || 'auto' }}"
-          fi
 
   auto-clip:
     needs: preflight
@@ -197,7 +150,7 @@ jobs:
       TOPIC: ${{ (!inputs.slot_run && inputs.viceprint_topic) || '' }}
       LIST_ONLY: ${{ inputs.list_only == true && inputs.slot_run != true }}
       FORCE_UPLOAD: ${{ inputs.force_upload == true && inputs.slot_run != true }}
-      # scheduled and slot_run runs upload only if repo variable AUTO_UPLOAD is true; timer and manual dispatch upload when upload_to_youtube or from_timer is true
+      # scheduled and slot_run runs upload only if repo variable AUTO_UPLOAD is true; manual dispatch uploads when upload_to_youtube or from_timer is true
       DO_UPLOAD: ${{ (github.event_name == 'workflow_dispatch' && !inputs.slot_run && (inputs.upload_to_youtube || inputs.from_timer)) || ((github.event_name == 'schedule' || inputs.slot_run) && vars.AUTO_UPLOAD == 'true') }}
       PRIVACY: ${{ (inputs.slot_run && (vars.AUTO_PRIVACY || 'public')) || inputs.privacy || vars.AUTO_PRIVACY || 'public' }}
       TS_ENABLED: ${{ secrets.TS_OAUTH_CLIENT_ID != '' || secrets.TS_AUTHKEY != '' }}
@@ -414,7 +367,7 @@ jobs:
           EXTRA=()
           [ "$FORCE_UPLOAD" = "true" ] && EXTRA+=(--force)
           RC=0
-          # scheduled, slot_run and exact-due-timer runs wait for 1:00 PM ET; the gate is checked after the wait
+          # scheduled, slot_run and legacy timer runs wait for 1:00 PM ET; the gate is checked after the wait
           if [ "$SLOT_RUN" = "true" ] || [ "${{ inputs.from_timer }}" = "true" ]; then
             EXTRA+=(--wait-for-slot)
             # same-day dedupe also reads the branch tip's history (this checkout may predate another run's upload)

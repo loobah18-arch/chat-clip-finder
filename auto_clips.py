@@ -112,6 +112,61 @@ def _is_dense_guide_speech(words: List[Dict[str, Any]], raw_dur: float) -> bool:
     return True
 
 
+def _merge_twitch_fallback(
+    candidates: List[Dict[str, Any]], failed_at: int, extra: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """After a YouTube bot-block, try fresh Twitch candidates next and drop the
+    remaining YouTube ones (the block is IP-wide, so they cannot succeed)."""
+    return candidates[:failed_at] + list(extra) + [
+        c for c in candidates[failed_at:] if c.get("platform") == "twitch"
+    ]
+
+
+def _twitch_fallback_candidates(
+    seen_ids: set,
+    limit: int = 8,
+    streamers_file: str = "streamers.txt",
+) -> List[Dict[str, Any]]:
+    """Fetch Twitch VODs on demand when YouTube blocks the runner IP.
+
+    Twitch needs no YouTube cookies or phone exit node, so it is the one source
+    that still works when YouTube says 'Sign in to confirm you're not a bot'.
+    """
+    from ccf import viceprint
+
+    if not (os.environ.get("TWITCH_CLIENT_ID") and os.environ.get("TWITCH_CLIENT_SECRET")):
+        print("   (Twitch fallback needs TWITCH_CLIENT_ID + TWITCH_CLIENT_SECRET)", flush=True)
+        return []
+
+    try:
+        _, tw_logins = discover.load_followed(streamers_file)
+    except Exception:
+        tw_logins = []
+
+    seen = set(seen_ids)
+    found: List[Dict[str, Any]] = []
+    # Main game first, then the curated Easter-egg games.
+    categories = ["Grand Theft Auto VI"] + [g["twitch_category"] for g in viceprint.VICEPRINT_GAMES]
+    for category in dict.fromkeys(categories):
+        try:
+            cands = discover.twitch_top(category, n=20, logins=tw_logins)
+        except Exception as exc:
+            print(f"   ! Twitch fallback for {category!r} failed: {exc}", flush=True)
+            continue
+        for cand in cands:
+            if cand["id"] in seen:
+                continue
+            if not viceprint.is_viceprint_twitch_candidate(cand.get("title", ""), strict_gameplay=False):
+                continue
+            profile = viceprint.detect_game(cand.get("title", "")) or {"key": "gta6"}
+            cand["game"] = profile["key"]
+            found.append(cand)
+            seen.add(cand["id"])
+            if len(found) >= limit:
+                return found
+    return found
+
+
 def produce_viceprint_short(
     out_dir: Path,
     state: Dict[str, Any],
@@ -146,10 +201,15 @@ def produce_viceprint_short(
     if list_only:
         return []
 
-    yt_fail_streak = 0
-    for idx, cand in enumerate(candidates, 1):
-        if yt_fail_streak >= 4 and cand.get("platform") == "youtube":
-            print(f"   ⏩ Skipping {cand['id']} (repeated YouTube bot-blocks on runner IP)", flush=True)
+    yt_blocked = False
+    twitch_fallback_loaded = False
+    idx = 0
+    while idx < len(candidates):
+        cand = candidates[idx]
+        idx += 1
+        is_youtube = cand.get("platform") == "youtube"
+        if yt_blocked and is_youtube:
+            print(f"   ⏩ Skipping {cand['id']} (YouTube bot-blocks this runner IP; trying Twitch sources)", flush=True)
             continue
 
         cand_dir = out_dir / f"cand_{idx:02d}_{cand['id'].replace(':', '_')}"
@@ -322,12 +382,18 @@ def produce_viceprint_short(
             return [post]
         except Exception as exc:
             err_str = str(exc)
-            if cand.get("platform") == "youtube" and (
-                "Sign in to confirm you" in err_str or "confirm you're not a bot" in err_str
-            ):
-                yt_fail_streak += 1
-                if yt_fail_streak >= 4:
-                    print("   🛡️ Repeated YouTube bot-blocks on runner IP; skipping remaining YouTube candidates...", flush=True)
+            if is_youtube and discover.is_youtube_bot_block(err_str):
+                yt_blocked = True
+                print("   🛡️ YouTube bot-block on this runner IP; switching to Twitch sources for the rest of this run.", flush=True)
+                if not twitch_fallback_loaded:
+                    twitch_fallback_loaded = True
+                    known = seen_ids | {c["id"] for c in candidates}
+                    extra = _twitch_fallback_candidates(known)
+                    if extra:
+                        print(f"   🔁 Added {len(extra)} Twitch fallback candidate(s).", flush=True)
+                        candidates = _merge_twitch_fallback(candidates, idx, extra)
+                    else:
+                        print("   ⚠️ No Twitch fallback candidates available either.", flush=True)
             print(f"   ! Candidate failed ({exc}); trying next candidate...", flush=True)
             state[cand["id"]] = {"title": cand["title"], "url": cand["url"], "at": int(time.time()), "ok": False}
             save_state(state)
@@ -428,8 +494,16 @@ def main(argv=None):
             if c["platform"] == "twitch":
                 cmd += ["--tdl", a.tdl]
             cmd += passthru
-            proc = subprocess.run(cmd, capture_output=False)
-            rc = proc.returncode
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            tail: List[str] = []
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                tail.append(line)
+                if len(tail) > 200:  # keep a short tail; enough to spot a block at the end
+                    del tail[:100]
+            rc = proc.wait()
+            output = "".join(tail)
             state[c["id"]] = {"title": c["title"], "channel": c["channel"], "url": c["url"],
                               "at": int(time.time()), "ok": rc == 0, "mode": "stream"}
             save_state(state)
@@ -443,10 +517,11 @@ def main(argv=None):
                 all_posts += posts
                 done += 1
             else:
-                if rc == 1 and c.get("platform") == "youtube":
-                    yt_fail_streak += 1
+                if rc != 0 and c.get("platform") == "youtube":
+                    blocked = discover.is_youtube_bot_block(output)
+                    yt_fail_streak = 2 if blocked else yt_fail_streak + 1
                     if yt_fail_streak >= 2:
-                        print("   🛡️ Multiple YouTube downloads failed in stream mode; fast-forwarding past YouTube candidates.", flush=True)
+                        print("   🛡️ YouTube bot-block in stream mode; fast-forwarding past YouTube candidates to Twitch.", flush=True)
                 elif c.get("platform") == "youtube":
                     yt_fail_streak = 0
                 print(f"   ! skipped (exit {rc}), trying next candidate...", flush=True)

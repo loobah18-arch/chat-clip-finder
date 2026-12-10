@@ -243,6 +243,30 @@ jobs:
               print("No YOUTUBE_COOKIES secret: YouTube may ask to sign in")
           PY
 
+      - name: Verify YouTube cookies work
+        id: cookie_check
+        continue-on-error: true
+        env:
+          YOUTUBE_PROXY: ${{ secrets.YOUTUBE_PROXY }}
+          YT_PO_TOKEN: ${{ steps.pot_gen.outputs.po_token }}
+          YT_VISITOR_DATA: ${{ steps.pot_gen.outputs.visitor_data }}
+        run: |
+          set +e
+          python3 check_youtube_cookies.py --cookies youtube_cookies.txt
+          RC=$?
+          echo "rc=$RC" >> "$GITHUB_OUTPUT"
+          if [ "$RC" -eq 0 ]; then
+            echo "✅ YouTube cookies are working."
+            echo "### ✅ YouTube cookies: WORKING" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$RC" -eq 2 ]; then
+            echo "::warning title=No YouTube cookies::No cookies file was found/exported."
+            echo "### ⚠️ YouTube cookies: NOT FOUND" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=YouTube cookies blocked/not working::YouTube probe failed (bot-check or invalid cookies). See logs above."
+            echo "### ❌ YouTube cookies: BLOCKED / NOT WORKING" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
+
       - name: Download TwitchDownloaderCLI
         run: |
           URL=$(curl -s https://api.github.com/repos/lay295/TwitchDownloader/releases/latest | grep -o 'https://[^"]*CLI[^"]*Linux-x64.zip' | head -n 1)

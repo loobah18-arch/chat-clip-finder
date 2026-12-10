@@ -43,9 +43,10 @@ def choose_layout(layout, cam_pos, piece, src_w, src_h, require_cam=True):
             cam = facecam.detect(piece)
         if cam:
             return "stack", cam
-        if layout == "stack" or require_cam:
+        if require_cam:
             print("   ! no webcam found; skipping candidate (webcam required)", flush=True)
             return None, None
+        # --no-require-cam: keep the streamer clip, drop the facecam panel.
         return "gameplay", None
     return layout, None
 

@@ -352,6 +352,11 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertIsNone(layout)
         self.assertIsNone(cam)
 
+        # --no-require-cam with stack layout must still produce a streamer clip (gameplay layout)
+        layout, cam = choose_layout("stack", "auto", Path("nonexistent.mp4"), 1920, 1080, require_cam=False)
+        self.assertEqual(layout, "gameplay")
+        self.assertIsNone(cam)
+
     def test_video_graph_original_screen_ratio(self):
         from ccf.render import video_graph, CAM_H
         # Exact screen ratio check: CAM_H is 700, gameplay gets 1220, vstack is used

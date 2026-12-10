@@ -290,12 +290,10 @@ def load_followed(path="streamers.txt"):
 
 def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cookies=None, proxy=None,
              streamers_file="streamers.txt"):
-    """Return the best `count` new candidates, best first, plus the full ranked list."""
-    yt_handles, tw_logins = load_followed(streamers_file)
-    cands = youtube_search(cookies=cookies, proxy=proxy, game=game)
-    if yt_handles:
-        cands += youtube_channels(yt_handles, cookies=cookies, proxy=proxy)
-    cands += twitch_top(game, n=20, logins=tw_logins)
+    """Return the best `count` new Twitch candidates (Twitch-only source policy)."""
+    _yt_handles, tw_logins = load_followed(streamers_file)
+    # Twitch-only: YouTube is intentionally not used as a source.
+    cands = twitch_top(game, n=20, logins=tw_logins)
 
     best, why = {}, {}
 

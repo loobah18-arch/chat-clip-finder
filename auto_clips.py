@@ -59,25 +59,8 @@ def _load_upload_history(history_path: Path = Path("upload_history.json")) -> Li
 
 
 def resolve_mode(requested_mode: str, history_path: Path = Path("upload_history.json")) -> str:
-    """Resolves 'auto' Dual Mode by alternating against the last real upload in upload_history.json."""
-    if requested_mode != "auto":
-        return requested_mode
-
-    last_mode = None
-    for rec in reversed(_load_upload_history(history_path)):
-        if not isinstance(rec, dict):
-            continue
-        vid = str(rec.get("video_id") or "")
-        if not vid or vid.startswith("dry_run"):
-            continue
-        if rec.get("status") not in {"uploaded", "published"} and not rec.get("published", False):
-            continue
-        last_mode = rec.get("mode") or ("viceprint" if rec.get("layout") == "viceprint" else "stream")
-        break
-
-    if last_mode == "viceprint":
-        return "stream"
-    return "viceprint"
+    """Twitch-only policy: always use the stream (Twitch chat/streamer clip) mode."""
+    return "stream"
 
 
 def _uploaded_source_ids(records: List[Dict[str, Any]]) -> set:

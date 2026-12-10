@@ -619,16 +619,14 @@ class TestChatClipFinder(unittest.TestCase):
         import auto_clips
         with tempfile.TemporaryDirectory() as tmpdir:
             hist = Path(tmpdir) / "upload_history.json"
-            # Initial state (no uploads) -> defaults to viceprint
-            self.assertEqual(auto_clips.resolve_mode("auto", hist), "viceprint")
-            # Last uploaded was viceprint -> alternates to stream
+            # Twitch-only policy: always stream (no YouTube/viceprint sourcing).
+            self.assertEqual(auto_clips.resolve_mode("auto", hist), "stream")
             hist.write_text(json.dumps([{"video_id": "v1", "status": "uploaded", "mode": "viceprint"}]), encoding="utf-8")
             self.assertEqual(auto_clips.resolve_mode("auto", hist), "stream")
-            # Last uploaded was stream -> alternates back to viceprint
             hist.write_text(json.dumps([{"video_id": "v2", "status": "uploaded", "mode": "stream"}]), encoding="utf-8")
-            self.assertEqual(auto_clips.resolve_mode("auto", hist), "viceprint")
-            # Explicit overrides stay explicit
-            self.assertEqual(auto_clips.resolve_mode("viceprint", hist), "viceprint")
+            self.assertEqual(auto_clips.resolve_mode("auto", hist), "stream")
+            # Even explicit viceprint resolves to stream under Twitch-only policy.
+            self.assertEqual(auto_clips.resolve_mode("viceprint", hist), "stream")
             self.assertEqual(auto_clips.resolve_mode("stream", hist), "stream")
 
         # Verify auto_clips.main exists and handles --help cleanly

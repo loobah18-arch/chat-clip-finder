@@ -167,6 +167,112 @@ def _twitch_fallback_candidates(
     return found
 
 
+def stream_clip_command(c: Dict[str, Any], sub: Path, game: str, top: int, whisper_model: str,
+                        cookies: Optional[str], proxy: Optional[str], tdl: str,
+                        require_cam: bool = True, passthru=()) -> List[str]:
+    """The streamer-clip command (facecam stack), shared by normal and fallback runs."""
+    cmd = [sys.executable, "chat_clips.py", "--url", c["url"],
+           "--game", "gta6" if game == "gta6" else "none", "--top", str(top),
+           "--out", str(sub), "--credit", c["channel"] or "", "--layout", "stack",
+           "--chat-delay", "4.0", "--before", "34", "--after", "18",
+           "--whisper-model", whisper_model]
+    cmd += ["--require-cam"] if require_cam else ["--no-require-cam"]
+    if cookies:
+        cmd += ["--cookies", str(cookies)]
+    if proxy:
+        cmd += ["--proxy", proxy]
+    if c.get("platform") == "twitch":
+        cmd += ["--tdl", tdl]
+    cmd += list(passthru)
+    return cmd
+
+
+def _streamer_candidates_for_fallback(seen_ids: set, streamers_file: str = "streamers.txt",
+                                      game: str = "gta6", limit: int = 8) -> List[Dict[str, Any]]:
+    """Fresh English gameplay VODs from real Twitch streamers (NOT Viceprint secrets edits).
+
+    Twitch is the one source that still works when YouTube blocks the runner IP,
+    so the bot-block fallback switches to streamer clips with facecam + chat replay.
+    """
+    if not (os.environ.get("TWITCH_CLIENT_ID") and os.environ.get("TWITCH_CLIENT_SECRET")):
+        print("   (Twitch streamer fallback needs TWITCH_CLIENT_ID + TWITCH_CLIENT_SECRET)", flush=True)
+        return []
+    try:
+        _, tw_logins = discover.load_followed(streamers_file)
+    except Exception:
+        tw_logins = []
+    try:
+        vods = discover.twitch_top(game, n=30, logins=tw_logins)
+    except Exception as exc:
+        print(f"   ! Twitch streamer fallback lookup failed: {exc}", flush=True)
+        return []
+    found: List[Dict[str, Any]] = []
+    seen = set(seen_ids)
+    for c in vods:
+        if c.get("id") in seen:
+            continue
+        if not discover.is_english_candidate(c.get("title", ""), c.get("language", "")):
+            continue
+        if not discover.is_gta6_gameplay(c.get("title", ""), game,
+                                         category_gta6=bool(c.get("category_gta6"))):
+            continue
+        if c.get("duration", 0) < 10 * 60:
+            continue
+        found.append(c)
+        seen.add(c["id"])
+        if len(found) >= limit:
+            break
+    return found
+
+
+def produce_streamer_fallback(out_dir: Path, state: Dict[str, Any], seen_ids: set,
+                              game: str = "gta6", count: int = 1, top: int = 1,
+                              min_views: int = 1000, cookies: Optional[str] = None,
+                              proxy: Optional[str] = None, whisper_model: str = "small",
+                              tdl: str = "TwitchDownloaderCLI", streamers_file: str = "streamers.txt",
+                              require_cam: bool = True, passthru=()) -> List[Dict[str, Any]]:
+    """Render real streamer clips from Twitch so the channel still gets a Short every day.
+
+    Only facecam/chat-replay stream clips are made here -- never Viceprint edits.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cands = _streamer_candidates_for_fallback(seen_ids, streamers_file=streamers_file, game=game)
+    if not cands:
+        print("   ⚠️ No fresh Twitch streamer VODs for the fallback.", flush=True)
+        return []
+    print(f"   🎥 Twitch streamer fallback: {len(cands)} VOD(s) (stream clips only, no Viceprint).", flush=True)
+    posts: List[Dict[str, Any]] = []
+    for n, c in enumerate(cands, 1):
+        if len(posts) >= count:
+            break
+        sub = out_dir / f"fallback_{n:02d}_{c['id'].replace(':', '_')}"
+        print(f"\n🎬 [Twitch Streamer {n}/{len(cands)}] {c.get('channel','')} | {c.get('title','')}\n   {c['url']}", flush=True)
+        cmd = stream_clip_command(c, sub, game, top, whisper_model, cookies, proxy, tdl, require_cam, passthru)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        tail: List[str] = []
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            tail.append(line)
+            if len(tail) > 200:
+                del tail[:100]
+        rc = proc.wait()
+        state[c["id"]] = {"title": c.get("title", ""), "channel": c.get("channel", ""),
+                          "url": c["url"], "at": int(time.time()), "ok": rc == 0, "mode": "stream"}
+        save_state(state)
+        posts_file = sub / "posts.json"
+        if rc == 0 and posts_file.exists():
+            new = json.loads(posts_file.read_text(encoding="utf-8"))
+            for post in new:
+                post["source_url"] = c["url"]
+                post["source_title"] = c.get("title", "")
+                post["mode"] = "stream"
+            posts += new
+        else:
+            print(f"   ! streamer clip failed (exit {rc}), trying next VOD...", flush=True)
+    return posts
+
+
 def produce_viceprint_short(
     out_dir: Path,
     state: Dict[str, Any],
@@ -176,6 +282,12 @@ def produce_viceprint_short(
     whisper_model: str = "small",
     list_only: bool = False,
     tdl: str = "TwitchDownloaderCLI",
+    game: str = "gta6",
+    count: int = 1,
+    top: int = 1,
+    min_views: int = 1000,
+    streamers_file: str = "streamers.txt",
+    passthru=(),
 ) -> List[Dict[str, Any]]:
     """Discovers game Easter eggs & secrets and renders unbranded Viceprint Shorts with synced visuals."""
     from ccf import gamecheck, render, viceprint
@@ -202,7 +314,6 @@ def produce_viceprint_short(
         return []
 
     yt_blocked = False
-    twitch_fallback_loaded = False
     idx = 0
     while idx < len(candidates):
         cand = candidates[idx]
@@ -384,16 +495,23 @@ def produce_viceprint_short(
             err_str = str(exc)
             if is_youtube and discover.is_youtube_bot_block(err_str):
                 yt_blocked = True
-                print("   🛡️ YouTube bot-block on this runner IP; switching to Twitch sources for the rest of this run.", flush=True)
-                if not twitch_fallback_loaded:
-                    twitch_fallback_loaded = True
-                    known = seen_ids | {c["id"] for c in candidates}
-                    extra = _twitch_fallback_candidates(known)
-                    if extra:
-                        print(f"   🔁 Added {len(extra)} Twitch fallback candidate(s).", flush=True)
-                        candidates = _merge_twitch_fallback(candidates, idx, extra)
-                    else:
-                        print("   ⚠️ No Twitch fallback candidates available either.", flush=True)
+                print("   🛡️ YouTube bot-block on this runner IP; switching to Twitch STREAMER clips only (no Viceprint).", flush=True)
+                known = seen_ids | {c["id"] for c in candidates}
+                posts = produce_streamer_fallback(
+                    out_dir / "streamer_fallback", state, known,
+                    game=game, count=count, top=top, min_views=min_views,
+                    cookies=cookies, proxy=proxy, whisper_model=whisper_model,
+                    tdl=tdl, streamers_file=streamers_file, require_cam=True, passthru=passthru,
+                )
+                if not posts:
+                    print("   ⚠️ No facecam streamer clip worked; retrying Twitch streamers without the facecam requirement...", flush=True)
+                    posts = produce_streamer_fallback(
+                        out_dir / "streamer_fallback_nocam", state, known,
+                        game=game, count=count, top=top, min_views=min_views,
+                        cookies=cookies, proxy=proxy, whisper_model=whisper_model,
+                        tdl=tdl, streamers_file=streamers_file, require_cam=False, passthru=passthru,
+                    )
+                return posts
             print(f"   ! Candidate failed ({exc}); trying next candidate...", flush=True)
             state[cand["id"]] = {"title": cand["title"], "url": cand["url"], "at": int(time.time()), "ok": False}
             save_state(state)
@@ -445,15 +563,34 @@ def main(argv=None):
         sub = out_root / "01_viceprint"
         posts = produce_viceprint_short(
             sub, state=state, topic_id=a.topic, proxy=proxy, cookies=cookies,
-            whisper_model=a.whisper_model, list_only=a.list, tdl=a.tdl
+            whisper_model=a.whisper_model, list_only=a.list, tdl=a.tdl,
+            game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+            streamers_file=a.streamers, passthru=passthru,
         )
         if a.list:
             return 0
+        if not posts:
+            # Keep the daily cadence: if Viceprint found nothing, use Twitch streamer clips.
+            print("\n⚠️ Viceprint produced nothing; using Twitch streamer clips so the channel still gets a Short today...", flush=True)
+            seen = set(state) | _uploaded_source_ids(_load_upload_history())
+            posts = produce_streamer_fallback(
+                out_root / "01_streamer_fallback", state, seen,
+                game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+                cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
+                tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
+            )
+            if not posts:
+                posts = produce_streamer_fallback(
+                    out_root / "01_streamer_fallback_nocam", state, seen,
+                    game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+                    cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
+                    tdl=a.tdl, streamers_file=a.streamers, require_cam=False, passthru=passthru,
+                )
         if posts:
             (out_root / "posts.json").write_text(json.dumps(posts, indent=2, ensure_ascii=False), encoding="utf-8")
-            print(f"\n🎉 {len(posts)} Viceprint Short rendered successfully. Saved to {out_root}/posts.json", flush=True)
+            print(f"\n🎉 {len(posts)} Short rendered successfully. Saved to {out_root}/posts.json", flush=True)
             return 0
-        print("\n⚠️ No eligible Viceprint Short could be rendered.", flush=True)
+        print("\n⚠️ No eligible Short could be rendered.", flush=True)
         return EXIT_NO_CLIPS
 
     print(f"🔎 Looking for today's top {'GTA 6' if a.game == 'gta6' else a.game} streams and videos...", flush=True)
@@ -484,16 +621,8 @@ def main(argv=None):
                 continue
             sub = out_root / f"{done + 1:02d}_{c['id'].replace(':', '_')}"
             print(f"\n🎬 [Short {done + 1}/{a.count} - Candidate {n}/{len(candidates)}] {c['channel']} | {c['title']}\n   {c['url']}", flush=True)
-            cmd = [sys.executable, "chat_clips.py", "--url", c["url"], "--game", "gta6" if a.game == "gta6" else "none", "--top", str(a.top),
-                   "--out", str(sub), "--credit", c["channel"] or "", "--layout", "stack", "--require-cam", "--chat-delay", "4.0",
-                   "--before", "34", "--after", "18", "--whisper-model", a.whisper_model]
-            if cookies:
-                cmd += ["--cookies", str(cookies)]
-            if proxy:
-                cmd += ["--proxy", proxy]
-            if c["platform"] == "twitch":
-                cmd += ["--tdl", a.tdl]
-            cmd += passthru
+            cmd = stream_clip_command(c, sub, a.game, a.top, a.whisper_model,
+                                      cookies, proxy, a.tdl, require_cam=True, passthru=passthru)
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             tail: List[str] = []
             assert proc.stdout is not None
@@ -531,8 +660,27 @@ def main(argv=None):
         sub = out_root / "01_viceprint_fallback"
         all_posts = produce_viceprint_short(
             sub, state=state, topic_id=a.topic, proxy=proxy, cookies=cookies,
-            whisper_model=a.whisper_model, list_only=False, tdl=a.tdl
+            whisper_model=a.whisper_model, list_only=False, tdl=a.tdl,
+            game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+            streamers_file=a.streamers, passthru=passthru,
         )
+
+    if not all_posts:
+        # Last resort, never skip a day: fresh Twitch streamer clips (no Viceprint).
+        print("\n⚠️ Still nothing; forcing a Twitch streamer clip so today still has a Short...", flush=True)
+        all_posts = produce_streamer_fallback(
+            out_root / "01_streamer_fallback", state, stream_seen,
+            game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+            cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
+            tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
+        )
+        if not all_posts:
+            all_posts = produce_streamer_fallback(
+                out_root / "01_streamer_fallback_nocam", state, stream_seen,
+                game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+                cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
+                tdl=a.tdl, streamers_file=a.streamers, require_cam=False, passthru=passthru,
+            )
 
     if not all_posts:
         print("\n⚠️ No usable Shorts could be generated today.", flush=True)

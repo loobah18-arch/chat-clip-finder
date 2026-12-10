@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """YouTube bot-block detection and the Twitch fallback used when a runner IP is blocked."""
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import auto_clips
@@ -77,6 +79,50 @@ class TestFallbackOrdering(unittest.TestCase):
             found = auto_clips._twitch_fallback_candidates(set(), limit=4)
         self.assertEqual([c["id"] for c in found], ["tw:9"])
         self.assertGreaterEqual(lookup.call_count, 1)
+
+
+class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
+    def test_streamer_candidates_are_english_gameplay_vods(self):
+        vods = [
+            {"id": "tw:1", "url": "https://twitch.tv/videos/1", "title": "GTA 6 free roam live",
+             "channel": "Shroud", "duration": 4000, "platform": "twitch", "language": "en"},
+            {"id": "tw:2", "url": "https://twitch.tv/videos/2", "title": "GTA VI, Maratona w/Sabaku + Days of Devs",
+             "channel": "Sabaku", "duration": 4000, "platform": "twitch", "language": "pt"},
+            {"id": "tw:3", "url": "https://twitch.tv/videos/3", "title": "Just Chatting with chat",
+             "channel": "Someone", "duration": 4000, "platform": "twitch", "language": "en",
+             "category_gta6": False},
+        ]
+        creds = {"TWITCH_CLIENT_ID": "id", "TWITCH_CLIENT_SECRET": "secret"}
+        with patch.dict(os.environ, creds), patch.object(discover, "twitch_top", return_value=vods):
+            found = auto_clips._streamer_candidates_for_fallback(set())
+        self.assertEqual([c["id"] for c in found], ["tw:1"])
+
+    def test_youtube_bot_block_returns_streamer_clips_not_viceprint(self):
+        cand = [{"id": "yt:1", "url": "https://youtube.com/watch?v=aaaaaaaaaaa",
+                 "title": "GTA 6 secrets", "duration": 3600, "platform": "youtube"}]
+        expected = [{"file": "clip.mp4", "title": "Streamer clip", "mode": "stream"}]
+        with tempfile.TemporaryDirectory() as td, \
+                patch("auto_clips._load_upload_history", return_value=[]), \
+                patch("ccf.viceprint.discover_viceprint_candidates", return_value=cand), \
+                patch("ccf.viceprint.plan_easter_egg_window",
+                      side_effect=RuntimeError("Sign in to confirm you're not a bot")), \
+                patch("auto_clips.produce_streamer_fallback", return_value=expected) as fb, \
+                patch("auto_clips.save_state"):
+            posts = auto_clips.produce_viceprint_short(Path(td), state={})
+        self.assertEqual(posts, expected)
+        self.assertEqual(fb.call_count, 1)
+        self.assertTrue(fb.call_args.kwargs["require_cam"])
+
+    def test_stream_clip_command_uses_facecam_stack_layout(self):
+        cmd = auto_clips.stream_clip_command(
+            {"id": "tw:1", "url": "https://twitch.tv/videos/1", "channel": "Shroud", "platform": "twitch"},
+            Path("clips/01"), "gta6", 1, "small", None, None, "TwitchDownloaderCLI", require_cam=True,
+        )
+        self.assertIn("--require-cam", cmd)
+        self.assertIn("--layout", cmd)
+        self.assertEqual(cmd[cmd.index("--layout") + 1], "stack")
+        self.assertNotIn("viceprint", cmd)
+        self.assertIn("--tdl", cmd)
 
 
 if __name__ == "__main__":

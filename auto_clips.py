@@ -63,6 +63,24 @@ def resolve_mode(requested_mode: str, history_path: Path = Path("upload_history.
     return "stream"
 
 
+def resolve_game(requested: str, history_path: Path = Path("upload_history.json")) -> str:
+    """50/50 ratio: GTA6 half the time, other popular games half the time (popular streamers only)."""
+    if requested and str(requested).lower() not in ("auto", ""):
+        return requested
+    records = _load_upload_history(history_path)
+    def is_gta(rec):
+        g = str(rec.get("game") or rec.get("game_name") or "gta6").lower()
+        return g in ("gta6", "gta 6", "grand theft auto vi", "grand theft auto 6")
+    gta = sum(1 for r in records if is_gta(r))
+    other = sum(1 for r in records if not is_gta(r))
+    # keep ~50/50
+    if gta <= other:
+        return "gta6"
+    pool = ["Fortnite", "Just Chatting", "Valorant", "Minecraft", "Call of Duty: Warzone", "League of Legends", "Apex Legends"]
+    idx = (gta + other) % len(pool)
+    return pool[idx]
+
+
 def _uploaded_source_ids(records: List[Dict[str, Any]]) -> set:
     ids = set()
     for rec in records:
@@ -510,7 +528,7 @@ def main(argv=None):
         i = argv.index("--")
         argv, passthru = argv[:i], argv[i + 1:]
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--game", default="gta6", help='"gta6" (default) or any game name')
+    p.add_argument("--game", default="auto", help='"auto" = 50/50 GTA6 vs other games (default). Or set a specific game name.')
     p.add_argument("--count", type=int, default=1, help="how many new streams/videos to clip (default 1)")
     p.add_argument("--top", type=int, default=1, help="Shorts per stream/video (default 1)")
     p.add_argument("--min-views", type=int, default=1000)
@@ -527,7 +545,11 @@ def main(argv=None):
     p.add_argument("--list", action="store_true", help="only print what would be picked")
     a = p.parse_args(argv)
 
-    # Game is configurable (gta6 default). Only followed/popular streamers from streamers.txt are clipped.
+    # 50/50 ratio by default: half GTA6, half other games. Only followed/popular streamers from streamers.txt are clipped.
+    original_game = a.game
+    a.game = resolve_game(a.game)
+    if str(original_game).lower() in ("auto",""):
+        print(f"🎯 [Game mix] 50/50 ratio selected game: {a.game}", flush=True)
 
     cookies = sources.find_cookies(a.cookies)
     proxy = a.proxy or os.environ.get("YOUTUBE_PROXY")

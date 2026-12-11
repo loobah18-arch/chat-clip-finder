@@ -35,8 +35,8 @@ on:
         required: false
         default: ''
       game:
-        description: 'Game: gta6, or any name (valorant, minecraft, fortnite...)'
-        default: 'gta6'
+        description: 'Game: auto (50/50 GTA6 vs other games), gta6, or any name (valorant, minecraft, fortnite...)'
+        default: 'auto'
       count:
         description: 'How many new streams/videos to clip'
         default: '1'
@@ -142,7 +142,7 @@ jobs:
       # slot_run=true: exactly a scheduled run, so the other dispatch inputs are ignored
       # and the repo variables / scheduled defaults apply
       SLOT_RUN: ${{ github.event_name == 'schedule' || inputs.slot_run == true }}
-      GAME: ${{ (inputs.slot_run && (vars.AUTO_GAME || 'gta6')) || inputs.game || vars.AUTO_GAME || 'gta6' }}
+      GAME: ${{ (inputs.slot_run && (vars.AUTO_GAME || 'auto')) || inputs.game || vars.AUTO_GAME || 'auto' }}
       COUNT: ${{ (inputs.slot_run && '1') || inputs.count || '1' }}
       TOP: ${{ (inputs.slot_run && '1') || inputs.top || '1' }}
       MIN_VIEWS: ${{ (inputs.slot_run && '1000') || inputs.min_views || '1000' }}

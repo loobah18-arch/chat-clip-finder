@@ -1454,8 +1454,9 @@ def mix_viceprint_audio(
     keep_game_audio: bool = False,
 ) -> Path:
     """Combines studio narration + sidechain-ducked BGM (+ optional non-vocal game SFX)."""
-    bgm = Path(bgm_path) if bgm_path else DEFAULT_BGM_PATH
-    has_bgm = bgm.is_file()
+    # No extra BGM added by repo (keep original audio only).
+    bgm = Path(bgm_path) if bgm_path else None
+    has_bgm = False
     has_game = keep_game_audio and _has_audio_stream(jumpcut_vid)
 
     inputs = ["-i", str(jumpcut_vid), "-i", str(narration_mp3)]

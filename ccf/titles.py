@@ -296,15 +296,15 @@ def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None)
     clip_hint = _tc(str(phrase or "").strip()[:60]) if phrase else ""
     if clean_handle and clip_hint:
         base_comment = rnd.choice([
-            f"{who_label} during this moment: '{clip_hint}' 😭",
-            f"chat lost it when {who_label} did this 😭💀",
-            f"{who_label} really made this clip wild 💀",
+            f"nah {who_label} was WILD for this: '{clip_hint}' 😭💀",
+            f"chat couldn't believe {who_label} did this 😭🔥",
+            f"{who_label} really pulled this off on stream?? '{clip_hint}' 😳",
         ])
     elif clean_handle:
         base_comment = rnd.choice([
-            f"{who_label} had chat losing it on this one 😭💀",
-            f"only {who_label} could make this moment this wild 💀",
-            f"chat was not ready for what {who_label} did here 😭",
+            f"chat was NOT ready for what {who_label} just did 😭💀",
+            f"only {who_label} could pull off a moment this wild 😳🔥",
+            f"nah {who_label} had chat losing it on this one 💀",
         ])
     else:
         base_comment = rnd.choice(IG_COMMENTS.get(kind) or IG_COMMENTS[None])
@@ -429,14 +429,14 @@ def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
     pronouns = _pronoun_hint(transcript_text, chat_samples, source_title)
     prompt = (
         "You are a viral YouTube Shorts & Instagram Reels copywriter for gaming clips.\n"
-        "GOAL: Write a scroll-stopping, trendy title, short hook, and top-pinned IG comment that match THIS EXACT CLIP.\n"
+        "GOAL: Write a scroll-stopping, clickbaity (but grounded) title, short hook, and top-pinned IG comment that match THIS EXACT CLIP.\n"
         "STRICT RULES:\n"
         "1. Ground every detail ONLY in the spoken transcript, viewer chat, and stream title below.\n"
-        "2. Create curiosity gap or punchline (e.g. 'Wait Until @handle Opens This Crate in GTA 6 👀' or 'She Actually Stole the Supercar Like Nothing Happened 🔥'). Never write dry boring summaries.\n"
+        "2. Make it catchy/clickbait with a curiosity gap or punchline (e.g. 'Wait Until @handle Opens This Crate in GTA 6 👀' or 'She Actually Stole the Supercar Like Nothing Happened 🔥'). Never write dry boring summaries.\n"
         "3. NEVER invent fake events (no 'physics fail', 'folded like laundry', '5 stars', or 'paused the game' unless explicitly in transcript/chat).\n"
         f"4. Pronouns cue: {pronouns}.\n"
-        "5. The ig_comment MUST be about this specific streamer/clip moment (mention the streamer or what happened in this clip). No generic comments.\n"
-        "6. Constraints: title <= 68 chars (include 1 catchy emoji); ig_comment <= 92 chars (authentic trendy Reels/TikTok comment vibe, lowercase, 1-2 emojis); hook <= 28 chars (ALL CAPS 3-5 words).\n"
+        f"5. The ig_comment MUST strictly relate to this specific streamer/clip moment: mention the streamer ({handle}) or the exact thing that happens in this clip. No generic comments.\n"
+        "6. Constraints: title <= 68 chars (include 1 catchy emoji); ig_comment <= 92 chars (authentic trendy Reels/TikTok comment vibe, lowercase, 1-2 emojis, punchy/clickbaity); hook <= 28 chars (ALL CAPS 3-5 words).\n"
         "7. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\", \"hook\": \"...\"}\n\n"
         f"Game: {game}\n"
         f"Streamer: {handle}\n"

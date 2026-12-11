@@ -1,13 +1,10 @@
-"""Find fresh GTA 6 streams and videos to clip, automatically.
+"""Find fresh streams to clip automatically (Twitch-only).
 
-Sources (no API key needed for YouTube):
-  * YouTube search, uploaded today, sorted by views (finished live streams + long gameplay videos)
-  * Channels you list in streamers.txt (their latest ended streams / uploads)
-  * Twitch top GTA VI past broadcasts of the day, when TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are set
-    (free app at https://dev.twitch.tv/console/apps)
+Sources:
+  * Twitch top past broadcasts of the day for the requested game (TWITCH_CLIENT_ID/SECRET required)
+  * Only channels listed in streamers.txt are clipped (popular/followed streamers only)
 
-Every candidate must look like real GTA 6 gameplay: talk/news/leak/countdown videos are skipped,
-GTA 5 / GTA Online videos are skipped, Shorts and anything under --min-minutes are skipped.
+Non-gameplay/news/talk/shorts are skipped.
 """
 import json
 import os
@@ -314,6 +311,9 @@ def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cook
         # some regions/runners get no view count from search: the search is already sorted by views
         if c.get("views_known", True) and c["views"] < min_views and not c.get("followed"):
             skip("too few views"); continue
+        # Only clip popular/followed streamers (from streamers.txt).
+        if not c.get("followed"):
+            skip("not a followed/popular streamer"); continue
         # rank: followed creators first (+2).
         # On Twitch: finished streams (+1) have chat replays.
         # On YouTube: regular uploaded videos (+1) download cleanly without live manifest bot gates.

@@ -47,6 +47,26 @@ PRE_SLOT_WINDOW = timedelta(seconds=MAX_SLOT_WAIT_SECONDS)  # earliest accepted 
 LATE_START_GRACE = timedelta(minutes=5)  # runner queue/start-up jitter for a check due at slot+20
 
 
+def _tuned_slot():
+    """Best-upload-time (self-tuning) slot. Default stays 13:00 ET unless confidently locked."""
+    # Explicit env override wins.
+    raw = (os.environ.get("PUBLISH_SLOT_ET", "") or "").strip()
+    if raw:
+        try:
+            hh, mm = raw.split(":", 1)
+            h, m = int(hh), int(mm)
+            if 0 <= h < 24 and 0 <= m < 60:
+                return h, m
+        except ValueError:
+            pass
+    try:
+        from upload_time_tuner import recommended_slot
+        h, m = recommended_slot()
+        return int(h), int(m)
+    except Exception:
+        return SLOT_HOUR, SLOT_MINUTE
+
+
 def _aware(now):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
@@ -55,9 +75,11 @@ def _aware(now):
 
 
 def slot_for(now=None) -> datetime:
-    """Today's (New York calendar day) 1:00 PM ET slot, as an aware UTC datetime."""
+    """Today's (New York calendar day) upload slot, as an aware UTC datetime.
+    Uses self-tuned slot when confidently locked; otherwise fixed 1:00 PM ET."""
     local = _aware(now).astimezone(SLOT_TZ)
-    slot_local = datetime(local.year, local.month, local.day, SLOT_HOUR, SLOT_MINUTE, tzinfo=SLOT_TZ)
+    h, m = _tuned_slot()
+    slot_local = datetime(local.year, local.month, local.day, h, m, tzinfo=SLOT_TZ)
     return slot_local.astimezone(timezone.utc)
 
 

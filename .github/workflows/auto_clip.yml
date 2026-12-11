@@ -101,7 +101,7 @@ jobs:
         # an upload made earlier today by another run is seen (same-day dedupe, spacing)
         run: |
           git fetch -q --depth=1 origin "${{ github.ref_name }}" \
-            && git checkout FETCH_HEAD -- upload_history.json candle_gate_state.json \
+            && git checkout FETCH_HEAD -- upload_history.json upload_time_tuner.json candle_gate_state.json \
             || echo "⚠️ could not refresh state from origin; using the checkout copy"
 
       - name: Inside today's 1 PM ET pre-slot window?
@@ -409,7 +409,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/processed.json upload_history.json candle_gate_state.json 2>/dev/null || true
+          git add state/processed.json upload_history.json upload_time_tuner.json candle_gate_state.json 2>/dev/null || true
           if git diff --cached --quiet; then echo "No state changes"; exit 0; fi
           git commit -q -m "🤖 auto-clip state [skip ci]"
           git checkout -- . 2>/dev/null || true

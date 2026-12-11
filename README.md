@@ -6,7 +6,7 @@ Automated **Twitch-only** stream clipper. It finds high-reaction moments from **
 
 ## What it does now (current behavior)
 - **Source: Twitch only** (stream/VOD discovery). YouTube is not used as a source.
-- Clips **only popular/followed streamers** (from `streamers.txt`). Can clip other games too (set `--game` / workflow `game` input); default is `gta6`.
+- Clips **only popular/followed streamers** (from `streamers.txt`). Default is `auto` = **50/50 mix**: half GTA 6, half “other” (non-GTA6) games — meaning clips of those same streamers when they play games other than GTA 6. You can also force a specific game via `--game` / workflow `game` input.
 - Finds chat-reaction moments, cuts a short clip, renders a 9:16 Short.
 - **No extra background music added by the repo** (original clip audio is kept).
 - Runs on schedule in GitHub Actions and can be run manually.

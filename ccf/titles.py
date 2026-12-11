@@ -289,15 +289,32 @@ def _tc(text):
 def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None):
     rnd = random.Random(seed if seed is not None else rank)
     hook = fixed_hook or rnd.choice(HOOKS.get(kind) or HOOKS[None])
+    who = streamer.strip()
+    clean_handle = who.lstrip("@") if who else ""
+    who_label = f"@{clean_handle}" if clean_handle else "this streamer"
+    # IG comment must relate to the chosen streamer/clip.
+    clip_hint = _tc(str(phrase or "").strip()[:60]) if phrase else ""
+    if clean_handle and clip_hint:
+        base_comment = rnd.choice([
+            f"{who_label} during this moment: '{clip_hint}' 😭",
+            f"chat lost it when {who_label} did this 😭💀",
+            f"{who_label} really made this clip wild 💀",
+        ])
+    elif clean_handle:
+        base_comment = rnd.choice([
+            f"{who_label} had chat losing it on this one 😭💀",
+            f"only {who_label} could make this moment this wild 💀",
+            f"chat was not ready for what {who_label} did here 😭",
+        ])
+    else:
+        base_comment = rnd.choice(IG_COMMENTS.get(kind) or IG_COMMENTS[None])
     ig_comment = {
-        "text": rnd.choice(IG_COMMENTS.get(kind) or IG_COMMENTS[None]),
+        "text": base_comment[:100],
         "username": rnd.choice(IG_USERNAMES),
         "time": rnd.choice(IG_TIMES),
         "likes": rnd.choice(IG_LIKES),
         "verified": rnd.random() < 0.35,
     }
-    who = streamer.strip()
-    clean_handle = who.lstrip("@") if who else ""
     if game in ("gta6", "gta"):
         options = GTA6_TITLES.get(kind) or GTA6_TITLES[None]
         pick = rnd.choice(options)
@@ -418,8 +435,9 @@ def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
         "2. Create curiosity gap or punchline (e.g. 'Wait Until @handle Opens This Crate in GTA 6 👀' or 'She Actually Stole the Supercar Like Nothing Happened 🔥'). Never write dry boring summaries.\n"
         "3. NEVER invent fake events (no 'physics fail', 'folded like laundry', '5 stars', or 'paused the game' unless explicitly in transcript/chat).\n"
         f"4. Pronouns cue: {pronouns}.\n"
-        "5. Constraints: title <= 68 chars (include 1 catchy emoji); ig_comment <= 92 chars (authentic trendy Reels/TikTok comment vibe, lowercase, 1-2 emojis); hook <= 28 chars (ALL CAPS 3-5 words).\n"
-        "6. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\", \"hook\": \"...\"}\n\n"
+        "5. The ig_comment MUST be about this specific streamer/clip moment (mention the streamer or what happened in this clip). No generic comments.\n"
+        "6. Constraints: title <= 68 chars (include 1 catchy emoji); ig_comment <= 92 chars (authentic trendy Reels/TikTok comment vibe, lowercase, 1-2 emojis); hook <= 28 chars (ALL CAPS 3-5 words).\n"
+        "7. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\", \"hook\": \"...\"}\n\n"
         f"Game: {game}\n"
         f"Streamer: {handle}\n"
         f"Stream title: {source_title[:120]}\n"
@@ -480,7 +498,11 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
     llm_pick = _groq_ground(transcript_text, chat_samples, source_title, streamer, game)
     if llm_pick:
         updated["title"] = llm_pick["title"]
-        ig["text"] = llm_pick["ig_comment"]
+        comment = llm_pick["ig_comment"]
+        low_c = comment.lower()
+        if clean_handle and clean_handle.lower() not in low_c and "this" not in low_c and "clip" not in low_c:
+            comment = f"@{clean_handle} {comment}".strip()[:100]
+        ig["text"] = comment
         if llm_pick.get("hook"):
             updated["hook"] = llm_pick["hook"]
     else:

@@ -64,7 +64,8 @@ def resolve_mode(requested_mode: str, history_path: Path = Path("upload_history.
 
 
 def resolve_game(requested: str, history_path: Path = Path("upload_history.json")) -> str:
-    """50/50 ratio: GTA6 half the time, other popular games half the time (popular streamers only)."""
+    """50/50 ratio: GTA6 half the time, other (non-GTA6) games half the time.
+    'Other' means the popular streamers in streamers.txt playing games other than GTA 6."""
     if requested and str(requested).lower() not in ("auto", ""):
         return requested
     records = _load_upload_history(history_path)
@@ -74,11 +75,7 @@ def resolve_game(requested: str, history_path: Path = Path("upload_history.json"
     gta = sum(1 for r in records if is_gta(r))
     other = sum(1 for r in records if not is_gta(r))
     # keep ~50/50
-    if gta <= other:
-        return "gta6"
-    pool = ["Fortnite", "Just Chatting", "Valorant", "Minecraft", "Call of Duty: Warzone", "League of Legends", "Apex Legends"]
-    idx = (gta + other) % len(pool)
-    return pool[idx]
+    return "gta6" if gta <= other else "other"
 
 
 def _uploaded_source_ids(records: List[Dict[str, Any]]) -> set:

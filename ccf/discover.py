@@ -121,7 +121,21 @@ def is_english_candidate(title, language=""):
     return True
 
 
+def is_other_game_gameplay(title):
+    """Gameplay from a followed streamer that is NOT GTA 6."""
+    t = title or ""
+    if not is_english_candidate(t):
+        return False
+    if GTA6_RE.search(t):
+        return False
+    if NOT_GAMEPLAY_RE.search(t):
+        return False
+    return True
+
+
 def is_gta6_gameplay(title, game="gta6", category_gta6=False):
+    if str(game).lower() in ("other", "non-gta6", "notgta6", "not_gta6"):
+        return is_other_game_gameplay(title)
     if game != "gta6":
         return is_game_gameplay(title, game)
     t = title or ""
@@ -213,42 +227,46 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                                        "grant_type": "client_credentials"}).encode()
         with urllib.request.urlopen("https://id.twitch.tv/oauth2/token", data=body, timeout=30) as r:
             token = json.load(r)["access_token"]
-        games = _twitch_get("games?name=" + urllib.parse.quote(game_name), token, cid).get("data") or []
-        if not games:
-            # Exact names drift (e.g. "Red Dead Redemption 2" vs "Red Dead Redemption II"),
-            # so fall back to category search, then a loose match against the top games.
-            try:
-                games = _twitch_get("search/categories?query=" + urllib.parse.quote(game_name) + "&first=5",
-                                    token, cid).get("data") or []
-            except Exception:
-                games = []
-        if not games:
-            try:
-                needle = re.sub(r"[^a-z0-9]+", " ", game_name.lower()).strip()
-                top = _twitch_get("games/top?first=100", token, cid).get("data") or []
-                games = [
-                    g for g in top
-                    if needle and (needle in re.sub(r"[^a-z0-9]+", " ", g.get("name", "").lower())
-                                   or re.sub(r"[^a-z0-9]+", " ", g.get("name", "").lower()).strip() in needle)
-                ]
-            except Exception:
-                games = []
-        if not games:
-            print(f"   ! Twitch has no category named {game_name!r} yet", flush=True)
-            return []
-        gid = games[0]["id"]
-        cat_vids = _twitch_get(f"videos?game_id={gid}&period=day&sort=views&type=archive&first={n}", token, cid)["data"]
         vids = []
         seen_tw = set()
-        for v in cat_vids:
-            vc = dict(v)
-            vc["_cat_verified"] = True
-            vids.append(vc)
-            seen_tw.add(str(v.get("id")))
+        is_other = str(game_name).lower() in ("other", "non-gta6", "notgta6", "not_gta6")
+        if not is_other:
+            games = _twitch_get("games?name=" + urllib.parse.quote(game_name), token, cid).get("data") or []
+            if not games:
+                # Exact names drift (e.g. "Red Dead Redemption 2" vs "Red Dead Redemption II"),
+                # so fall back to category search, then a loose match against the top games.
+                try:
+                    games = _twitch_get("search/categories?query=" + urllib.parse.quote(game_name) + "&first=5",
+                                        token, cid).get("data") or []
+                except Exception:
+                    games = []
+            if not games:
+                try:
+                    needle = re.sub(r"[^a-z0-9]+", " ", game_name.lower()).strip()
+                    top = _twitch_get("games/top?first=100", token, cid).get("data") or []
+                    games = [
+                        g for g in top
+                        if needle and (needle in re.sub(r"[^a-z0-9]+", " ", g.get("name", "").lower())
+                                       or re.sub(r"[^a-z0-9]+", " ", g.get("name", "").lower()).strip() in needle)
+                    ]
+                except Exception:
+                    games = []
+            if not games:
+                print(f"   ! Twitch has no category named {game_name!r} yet", flush=True)
+                games = []
+            if games:
+                gid = games[0]["id"]
+                cat_vids = _twitch_get(f"videos?game_id={gid}&period=day&sort=views&type=archive&first={n}", token, cid)["data"]
+                for v in cat_vids:
+                    vc = dict(v)
+                    vc["_cat_verified"] = True
+                    vids.append(vc)
+                    seen_tw.add(str(v.get("id")))
+        # Always include followed/popular streamers from streamers.txt.
         for login in logins:
             u = _twitch_get("users?login=" + urllib.parse.quote(login), token, cid).get("data") or []
             if u:
-                for v in _twitch_get(f"videos?user_id={u[0]['id']}&type=archive&first=3", token, cid)["data"]:
+                for v in _twitch_get(f"videos?user_id={u[0]['id']}&type=archive&first=5", token, cid)["data"]:
                     if str(v.get("id")) not in seen_tw:
                         vc = dict(v)
                         vc["_cat_verified"] = False

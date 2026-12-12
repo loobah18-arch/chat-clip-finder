@@ -1,17 +1,15 @@
-"""Build a Roblox-style 3D story shot from scratch in Blender (headless OK).
-
-Finn x Blender Roblox 3D rules: R6 block characters with drawn flat faces,
-built town from plain parts in saturated flat colours, sky gradient
-#B8D9FF -> #3378F7, two-tone grass, warm sun strength 3.5 at ~42 degrees,
-Standard view transform, 1080x1920 @ 30 fps, camera always moves.
-No Roblox logos, catalog faces or assets are used.
+"""Roblox-style 3D story shot in Blender, matched to the "In This Town" standard:
+big close block kid with spiky hair, striped shirt (canvas texture), jeans,
+drawn faces that change (normal / scared / smug), textured brick houses,
+busy town props, and hard camera cuts: wide -> face close-up -> lamp eyes
+close-up -> hero wave. Sky gradient #B8D9FF -> #3378F7, warm sun 3.5,
+Standard view transform, 1080x1920 @ 30 fps. No Roblox logos/assets.
 
 Run:  blender --background --python build_blender_scene.py -- \
-        --frames 90 --scale 50 --out out/blender
-Env:  ROBLOX_FRAMES, ROBLOX_SCALE, ROBLOX_OUT may replace the flags.
-Outputs PNG frames + roblox_town.blend; encode with ffmpeg afterwards.
+        --frames 300 --scale 50 --out out/blender
+Env:  ROBLOX_FRAMES / ROBLOX_SCALE / ROBLOX_OUT / ROBLOX_ENGINE=CYCLES
 """
-import bpy, math, os, sys
+import bpy, math, os, random, sys
 
 def srgb(hexcol):
     return tuple(((int(hexcol[i:i+2], 16) / 255) ** 2.2) for i in (1, 3, 5)) + (1.0,)
@@ -25,7 +23,33 @@ def mat(name, hexcol, emit=0.0):
         bs.inputs["Emission Strength"].default_value = emit
     return m
 
-INK = None
+def canvas_mat(name, w, h, fn, repeat=(1, 1), alpha=False):
+    """fn(x, y) -> (r,g,b) srgb 0-1, y measured from the bottom of the image."""
+    img = bpy.data.images.new(name, w, h, alpha=alpha)
+    px = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b = fn(x, y)
+            px.extend((r ** 2.2, g ** 2.2, b ** 2.2, 1.0))
+    img.pixels = px
+    m = bpy.data.materials.new(name + "Mat"); m.use_nodes = True
+    nt = m.node_tree
+    bs = nt.nodes["Principled BSDF"]
+    tex = nt.nodes.new("ShaderNodeTexImage"); tex.image = img
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (repeat[0], repeat[1], 1)
+    nt.links.new(tc.outputs["UV"], mp.inputs["Vector"])
+    nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
+    nt.links.new(tex.outputs["Color"], bs.inputs["Base Color"])
+    if alpha:
+        nt.links.new(tex.outputs["Alpha"], bs.inputs["Alpha"])
+        try:
+            m.blend_method = 'BLEND'; m.shadow_method = 'NONE'
+        except Exception:
+            pass
+    return m
+
 def box(name, loc, scale, material, parent=None, bevel=0.02):
     bpy.ops.mesh.primitive_cube_add(location=loc)
     o = bpy.context.object; o.name = name; o.scale = scale
@@ -35,116 +59,308 @@ def box(name, loc, scale, material, parent=None, bevel=0.02):
     if parent: o.parent = parent
     return o
 
+def prism(name, loc, w, d, h, material):
+    v = [(-w/2, -d/2, 0), (w/2, -d/2, 0), (w/2, d/2, 0), (-w/2, d/2, 0),
+         (0, -d/2, h), (0, d/2, h)]
+    f = [(0, 1, 2, 3), (0, 1, 4), (2, 3, 5), (0, 4, 5, 3), (1, 2, 5, 4)]
+    me = bpy.data.meshes.new(name); me.from_pydata(v, [], f); me.update()
+    o = bpy.data.objects.new(name, me); o.location = loc
+    bpy.context.collection.objects.link(o)
+    if material: me.materials.append(material)
+    return o
+
+def face_material(name, kind):
+    """Drawn flat face decal: ink pixels on transparency. y from bottom."""
+    ink = set()
+    def disc(cx, cy, r):
+        for x in range(cx - r, cx + r + 1):
+            for y in range(cy - r, cy + r + 1):
+                if (x - cx) ** 2 + (y - cy) ** 2 <= r * r: ink.add((x, y))
+    def line(x0, y0, x1, y1, t=3):
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for i in range(n + 1):
+            x, y = round(x0 + (x1 - x0) * i / n), round(y0 + (y1 - y0) * i / n)
+            for dx in range(-t // 2, t // 2 + 1):
+                for dy in range(-t // 2, t // 2 + 1):
+                    ink.add((x + dx, y + dy))
+    def arc(cx, cy, rx, ry):
+        for i in range(25):
+            a = math.pi * (1 + i / 24)  # lower half ellipse -> smile
+            x, y = round(cx + rx * math.cos(a)), round(cy + ry * math.sin(a))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1): ink.add((x + dx, y + dy))
+    if kind == "normal":
+        disc(44, 74, 6); disc(84, 74, 6)
+        line(34, 90, 54, 92); line(74, 92, 94, 90)
+        arc(64, 56, 16, 11)
+    elif kind == "scared":
+        disc(44, 72, 7); disc(84, 72, 7)
+        line(32, 86, 54, 96); line(96, 86, 74, 96)  # worried brows
+        for x in range(46, 83):  # wavy worried mouth, like the reference
+            y = round(48 + 4 * math.sin((x - 46) / 5.5))
+            for dy in (-1, 0, 1): ink.add((x, y + dy))
+    else:  # smug: wink + smirk
+        disc(44, 74, 6)
+        line(76, 74, 92, 74)
+        line(74, 94, 94, 90)
+        line(50, 50, 80, 57, 4)
+    def fn(x, y):
+        return (0.08, 0.06, 0.08) if (x, y) in ink else (0.0, 0.0, 0.0)
+    # canvas_mat writes alpha=1 from fn colours; patch alpha by re-doing pixels:
+    m = canvas_mat(name, 128, 128, fn, alpha=True)
+    img = m.node_tree.nodes["Image Texture"].image
+    px = list(img.pixels)
+    for i in range(128 * 128):
+        px[i * 4 + 3] = 1.0 if (i % 128, i // 128) in ink else 0.0
+    img.pixels = px
+    return m
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     def arg(flag, env, default):
         if flag in argv: return argv[argv.index(flag) + 1]
         return os.environ.get(env, default)
-    frames = int(arg("--frames", "ROBLOX_FRAMES", "150"))
+    frames = int(arg("--frames", "ROBLOX_FRAMES", "300"))
     pct = int(arg("--scale", "ROBLOX_SCALE", "50"))
     out = arg("--out", "ROBLOX_OUT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "blender"))
+    engine_env = os.environ.get("ROBLOX_ENGINE", "")
     os.makedirs(out, exist_ok=True)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
-    sc.render.engine = 'CYCLES'
-    sc.cycles.samples = 16; sc.cycles.use_denoising = True
+    engine = 'CYCLES'
+    if engine_env != 'CYCLES':
+        for cand in ('BLENDER_EEVEE_NEXT', 'BLENDER_EEVEE'):
+            try:
+                sc.render.engine = cand; engine = cand; break
+            except Exception:
+                continue
+    if engine == 'CYCLES':
+        sc.cycles.samples = 8; sc.cycles.use_denoising = True
+    else:
+        try: sc.eevee.taa_render_samples = 32
+        except Exception: pass
+    print("ENGINE", engine)
     sc.render.resolution_x, sc.render.resolution_y = 1080, 1920
     sc.render.resolution_percentage = pct
     sc.render.fps = 30
     sc.frame_start, sc.frame_end = 1, frames
-    sc.view_settings.view_transform = 'Standard'  # Finn Roblox rule: no Filmic/AgX
+    sc.view_settings.view_transform = 'Standard'
 
-    # sky gradient world #B8D9FF (horizon) -> #3378F7 (overhead)
+    # Sky gradient by view height: #B8D9FF horizon -> #3378F7 zenith
     w = bpy.data.worlds.new("Sky"); sc.world = w; w.use_nodes = True
-    nt = w.node_tree; bg = nt.nodes["Background"]; out_n = nt.nodes["World Output"]
-    grad = nt.nodes.new("ShaderNodeTexGradient"); grad.gradient_type = 'LINEAR'
+    nt = w.node_tree; bg = nt.nodes["Background"]
     tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    mr = nt.nodes.new("ShaderNodeMapRange")
+    mr.inputs["From Min"].default_value = -0.05; mr.inputs["From Max"].default_value = 0.55
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = srgb("#B8D9FF"); ramp.color_ramp.elements[1].color = srgb("#3378F7")
-    nt.links.new(tc.outputs["Generated"], grad.inputs["Vector"])
-    nt.links.new(grad.outputs["Color"], ramp.inputs["Fac"])
-    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"]); bg.inputs["Strength"].default_value = 1.0
+    ramp.color_ramp.elements[0].color = srgb("#B8D9FF")
+    ramp.color_ramp.elements[1].color = srgb("#3378F7")
+    nt.links.new(tc.outputs["Normal"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Z"], mr.inputs["Value"])
+    nt.links.new(mr.outputs["Result"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"]); bg.inputs["Strength"].default_value = 0.9
 
-    # warm sun, strength 3.5, ~42 degrees up
     sun_data = bpy.data.lights.new("Sun", 'SUN'); sun_data.energy = 3.5
     sun_data.color = srgb("#FFF1D6")[:3]
     sun = bpy.data.objects.new("Sun", sun_data); sc.collection.objects.link(sun)
     sun.rotation_euler = (math.radians(48), 0, math.radians(35))
 
-    grass = mat("GrassA", "#3D8C21"); grass2 = mat("GrassB", "#4FA32B")
-    road_m = mat("Road", "#2E2E33"); line_m = mat("Line", "#FAC726")
-    skin = mat("Skin", "#F5CD30"); shirt = mat("Shirt", "#2E88EE"); pants = mat("Pants", "#3F66CF")
-    dark = mat("Dark", "#1A1428"); lamp_m = mat("LampGlass", "#FFD65A", emit=2.0)
-    trunk = mat("Trunk", "#6E4623"); leaf = mat("Leaf", "#2E8232")
+    # ---- textured materials (canvas paintings, like the reference outfits/sets)
+    rng = random.Random(42)
+    grass_px = [(rng.random(), (61 + rng.random() * 18) / 255, rng.random() * 0.12) for _ in range(256 * 256)]
+    gi = [0]
+    def grass_fn(x, y):
+        gi[0] += 1
+        return grass_px[gi[0] - 1]
+    grass_m = canvas_mat("GrassTex", 256, 256, grass_fn, repeat=(10, 10))
+    def asphalt_fn(x, y):
+        v = 0.16 + ((x * 7 + y * 13) % 5) * 0.012
+        return (v, v, v * 1.08)
+    road_m = canvas_mat("AsphaltTex", 128, 128, asphalt_fn, repeat=(2, 8))
+    def brick_fn(x, y):
+        row = y // 16
+        off = 16 if row % 2 else 0
+        if y % 16 < 2 or (x + off) % 32 < 2: return (0.82, 0.74, 0.62)  # mortar
+        v = 0.62 + ((x // 32 * 3 + row * 7) % 4) * 0.05
+        return (v, v * 0.36, v * 0.24)
+    brick_m = canvas_mat("BrickTex", 128, 128, brick_fn, repeat=(3, 2))
+    def stripes_fn(x, y):
+        return (0.98, 0.76, 0.22) if (y // 18) % 2 == 0 else (0.97, 0.96, 0.92)
+    shirt_m = canvas_mat("StripeShirt", 128, 128, stripes_fn, repeat=(1, 2))
+    def jeans_fn(x, y):
+        base = (0.20, 0.32, 0.72)
+        if y > 104 and ((18 < x < 44) or (84 < x < 110)): return (0.30, 0.44, 0.86)  # pockets
+        if x % 32 == 0: return (0.85, 0.65, 0.25)  # stitch lines
+        return base
+    jeans_m = canvas_mat("JeansTex", 128, 128, jeans_fn)
 
-    box("Ground", (0, 4, -0.25), (14, 10, 0.25), grass, bevel=0)
-    for i in range(26):  # two-tone noisy grass patches
-        x, y = -6 + (i * 0.97) % 12, -1 + (i * 0.61) % 8
-        box(f"Patch{i}", (x, y, 0.01), (0.7, 0.45, 0.02), grass2, bevel=0)
-    box("Road", (0, -0.4, 0.02), (0.85, 7, 0.03), road_m, bevel=0)
-    for i in range(5):
-        box(f"Centre{i}", (0, -4.5 + i * 2.2, 0.06), (0.09, 0.55, 0.03), line_m, bevel=0)
+    line_m = mat("Line", "#FAC726"); walk_m = mat("Sidewalk", "#B9BDC2")
+    skin = mat("Skin", "#F5CD30"); hair_m = mat("Hair", "#8A2A14")
+    dark = mat("Dark", "#1A1428"); bulb_m = mat("Bulb", "#FFD65A", emit=2.5)
+    trunk = mat("Trunk", "#6E4623"); leaf = mat("Leaf", "#2E8232"); roof_m = mat("Roof", "#8A4A2E")
 
-    def house(x, y, hexcol, s=1.0):
-        m = mat(f"House{x}", hexcol)
-        box(f"House{x}", (x, y, 0.9 * s), (1.1 * s, 0.8 * s, 0.9 * s), m)
-        roof = box(f"Roof{x}", (x, y, 2.1 * s), (1.35 * s, 1.0 * s, 0.18 * s), mat(f"RoofM{x}", "#783C28"))
-        roof.rotation_euler = (0, 0, math.radians(45))
-        win = mat(f"Win{x}", "#FFDC82", emit=1.2)
-        for dx in (-0.55, 0.55):
-            box(f"Win{x}{dx}", (x + dx * s, y - 0.82 * s, 1.15 * s), (0.22 * s, 0.05, 0.3 * s), win, bevel=0)
+    box("Ground", (0, 4, -0.25), (16, 11, 0.25), grass_m, bevel=0)
+    box("Road", (0, -0.6, 0.02), (1.05, 8, 0.03), road_m, bevel=0)
+    for sx in (-1, 1):
+        box(f"Sidewalk{sx}", (sx * 1.45, -0.6, 0.04), (0.35, 8, 0.05), walk_m, bevel=0)
+    for i in range(7):
+        box(f"Centre{i}", (0, -5.2 + i * 1.8, 0.06), (0.11, 0.55, 0.03), line_m, bevel=0)
+    flower_cols = ["#FF5A8A", "#FFFFFF", "#FFD23F"]
+    for i in range(26):
+        x, y = -5.5 + (i * 0.83) % 11, -1.6 + (i * 0.47) % 8
+        if abs(x) < 1.6: continue
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.07, location=(x, y, 0.09))
+        fl = bpy.context.object; fl.name = f"Flower{i}"
+        fl.data.materials.append(mat(f"FlowerM{i}", flower_cols[i % 3], emit=0.4))
 
-    house(-3.4, 3.6, "#D65A46"); house(3.4, 3.6, "#F0B450"); house(-1.2, 5.2, "#78B478"); house(1.4, 5.4, "#96A0E6")
+    def house(x, y, wall_mat, s=1.15):
+        box(f"House{x}", (x, y, 1.05 * s), (1.25 * s, 0.9 * s, 1.05 * s), wall_mat)
+        prism(f"Roof{x}", (x, y, 2.1 * s), 2.9 * s, 2.1 * s, 0.85 * s, roof_m)
+        win = mat(f"Win{x}", "#FFDC82", emit=1.4)
+        for dx in (-0.62, 0.62):
+            box(f"Win{x}{dx}", (x + dx * s, y - 0.92 * s, 1.35 * s), (0.24 * s, 0.05, 0.32 * s), win, bevel=0)
+        box(f"Door{x}", (x, y - 0.92 * s, 0.55 * s), (0.24 * s, 0.05, 0.55 * s), mat(f"DoorM{x}", "#5A3A22"), bevel=0)
+        box(f"Chimney{x}", (x + 0.8 * s, y + 0.3 * s, 3.1 * s), (0.16 * s, 0.16 * s, 0.45 * s), mat(f"Chim{x}", "#7A4A3A"))
 
-    def tree(x, y):
-        bpy.ops.mesh.primitive_cylinder_add(radius=0.09, depth=1.4, location=(x, y, 0.7))
-        t = bpy.context.object; t.data.materials.append(trunk)
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.85, location=(x, y, 1.9))
-        c = bpy.context.object; c.scale = (1, 1, 0.85); c.data.materials.append(leaf)
+    house(-3.8, 3.0, brick_m); house(3.8, 3.0, mat("HouseY", "#F0B450"))
+    house(-1.3, 5.2, mat("HouseG", "#78B478")); house(1.5, 5.4, brick_m)
 
-    tree(-2.4, 1.2); tree(2.6, 1.8); tree(-4.6, 0.6)
+    def tree(x, y, s=1.0):
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.10 * s, depth=1.5 * s, location=(x, y, 0.75 * s))
+        bpy.context.object.data.materials.append(trunk)
+        for dx, dy, dz, r in ((0, 0, 2.0, 0.9), (-0.5, 0.1, 1.6, 0.62), (0.5, -0.1, 1.7, 0.68)):
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=r * s, location=(x + dx * s, y + dy * s, dz * s))
+            c = bpy.context.object; c.scale = (1, 1, 0.85); c.data.materials.append(leaf)
 
-    def lamp(x, y):
-        bpy.ops.mesh.primitive_cylinder_add(radius=0.05, depth=2.2, location=(x, y, 1.1))
-        p = bpy.context.object; p.data.materials.append(dark)
-        box(f"LampHead{x}", (x, y, 2.35), (0.22, 0.22, 0.18), lamp_m)
-        for dx in (-0.08, 0.08):  # glowing eyes that blink back
-            box(f"LampEye{x}{dx}", (x + dx, y - 0.24, 2.35), (0.035, 0.02, 0.05), dark, bevel=0)
+    tree(-2.9, 0.9, 1.1); tree(3.1, 1.5, 1.2); tree(-5.0, 0.2, 0.9); tree(5.1, 0.6, 1.0)
 
-    lamp(-1.6, 0.4); lamp(1.6, 0.9)
+    # --- playground swings + bench + mailbox + hydrant (busy reference-style props)
+    swing_red = mat("SwingRed", "#E03A2E"); swing_metal = mat("SwingMetal", "#8A9098")
+    for sx in (-3.4, -1.9):
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.05, depth=1.9, location=(sx, 2.6, 0.95))
+        bpy.context.object.data.materials.append(swing_red)
+    bpy.ops.mesh.primitive_cylinder_add(radius=0.05, depth=1.7, location=(-2.65, 2.6, 1.92))
+    top_bar = bpy.context.object; top_bar.rotation_euler = (0, math.radians(90), 0)
+    top_bar.data.materials.append(swing_red)
+    for sx in (-3.05, -2.25):
+        box(f"SwingSeat{sx}", (sx, 2.6, 1.15), (0.22, 0.09, 0.04), swing_metal, bevel=0)
+        for dx in (-0.18, 0.18):
+            bpy.ops.mesh.primitive_cylinder_add(radius=0.015, depth=0.75, location=(sx + dx, 2.6, 1.55))
+            bpy.context.object.data.materials.append(swing_metal)
+    box("BenchSeat", (2.6, 1.9, 0.5), (0.85, 0.22, 0.06), mat("BenchWood", "#9A6A3A"), bevel=0)
+    box("BenchBack", (2.6, 2.06, 0.85), (0.85, 0.05, 0.28), mat("BenchWood2", "#9A6A3A"), bevel=0)
+    box("Mailbox", (-1.95, -0.9, 0.55), (0.26, 0.20, 0.34), mat("MailboxBlue", "#2E5AC8"), bevel=0.04)
+    box("MailboxTop", (-1.95, -0.9, 0.95), (0.26, 0.20, 0.08), mat("MailboxRed", "#D63A2E"), bevel=0.03)
+    bpy.ops.mesh.primitive_cylinder_add(radius=0.13, depth=0.55, location=(2.05, -1.1, 0.28))
+    bpy.context.object.data.materials.append(mat("Hydrant", "#D63A2E"))
 
-    # R6-style block kid (parented to a root so he can walk/bob)
+    lamp_eyes = []
+    def lamp(x, y, name):
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.055, depth=2.3, location=(x, y, 1.15))
+        bpy.context.object.data.materials.append(dark)
+        bpy.ops.mesh.primitive_cone_add(vertices=16, radius1=0.34, radius2=0.06, depth=0.28, location=(x, y, 2.52))
+        bpy.context.object.data.materials.append(dark)
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.19, location=(x, y, 2.28))
+        bpy.context.object.data.materials.append(bulb_m)
+        for si, dx in enumerate((-0.075, 0.075)):
+            e = box(f"{name}Eye{si}", (x + dx, y - 0.175, 2.30), (0.035, 0.02, 0.055), dark, bevel=0)
+            lamp_eyes.append(e)
+
+    lamp(-1.85, 0.3, "LampL"); lamp(1.85, 0.8, "LampR"); lamp(-2.3, 3.4, "LampL2"); lamp(2.3, 3.8, "LampR2")
+    on_at, off_at = int(frames * 0.38), int(frames * 0.80)
+    for e in lamp_eyes:
+        full = tuple(e.scale); tiny = (full[0] * 0.05, full[1], full[2] * 0.05)
+        for f, s in ((1, tiny), (max(2, on_at - 8), tiny), (on_at, full),
+                     (off_at, full), (min(frames, off_at + 10), tiny), (frames, tiny)):
+            e.scale = s; e.keyframe_insert("scale", frame=f)
+        e.scale = tiny
+
+    # --- block kid: striped shirt, jeans, spiky hair, changing drawn faces
     root = bpy.data.objects.new("KidRoot", None); sc.collection.objects.link(root)
     root.location = (-0.9, -0.6, 0)
-    box("KidTorso", (0, 0, 0.95), (0.32, 0.18, 0.38), shirt, root)
+    box("KidTorso", (0, 0, 0.95), (0.32, 0.18, 0.38), shirt_m, root)
     box("KidHead", (0, 0, 1.62), (0.30, 0.26, 0.28), skin, root)
-    box("KidCap", (0, 0, 1.88), (0.32, 0.28, 0.07), mat("Cap", "#EC1C24"), root)
+    # spiky hair: fan of small cones, like the reference hero
+    for i, (hx, tilt) in enumerate(((-0.22, -0.5), (-0.12, -0.25), (0.0, 0.0), (0.12, 0.25), (0.22, 0.5))):
+        bpy.ops.mesh.primitive_cone_add(vertices=7, radius1=0.10, radius2=0.0, depth=0.36,
+                                        location=(hx, 0.06, 1.98))
+        sp = bpy.context.object; sp.name = f"HairSpike{i}"
+        sp.rotation_euler = (math.radians(-18), 0, tilt)
+        sp.data.materials.append(hair_m); sp.parent = root
+    bpy.ops.mesh.primitive_cone_add(vertices=7, radius1=0.13, radius2=0.02, depth=0.30,
+                                    location=(0.16, -0.20, 1.90))
+    fringe = bpy.context.object; fringe.name = "HairFringe"
+    fringe.rotation_euler = (math.radians(55), 0, 0.3)
+    fringe.data.materials.append(hair_m); fringe.parent = root
+
+    faces = {}
+    for kind in ("normal", "scared", "smug"):
+        bpy.ops.mesh.primitive_plane_add(size=1.0, location=(0, -0.275, 1.62))
+        fp = bpy.context.object; fp.name = f"Face_{kind}"
+        fp.rotation_euler = (math.radians(90), 0, 0)
+        fp.scale = (0.52, 0.46, 1)
+        fp.data.materials.append(face_material(f"FaceTex_{kind}", kind))
+        fp.parent = root
+        faces[kind] = fp
+    # faces swap by scale: normal -> scared (lamps stare) -> smug (quiet blink wins)
+    f_scared, f_smug = int(frames * 0.34), int(frames * 0.70)
+    schedule = {"normal": [(1, 1), (f_scared - 1, 1), (f_scared, 0), (frames, 0)],
+                "scared": [(1, 0), (f_scared - 1, 0), (f_scared, 1), (f_smug - 1, 1), (f_smug, 0), (frames, 0)],
+                "smug": [(1, 0), (f_smug - 1, 0), (f_smug, 1), (frames, 1)]}
+    for kind, keys in schedule.items():
+        fp = faces[kind]; full = tuple(fp.scale)
+        for f, on in keys:
+            fp.scale = full if on else (0.001, 0.001, 1)
+            fp.keyframe_insert("scale", frame=max(1, min(frames, f)))
+        fp.scale = full if keys[0][1] else (0.001, 0.001, 1)
+
+    arm_r = None
     for sx in (-1, 1):
-        box(f"KidLeg{sx}", (sx * 0.16, 0, 0.32), (0.13, 0.16, 0.32), pants, root)
-        box(f"KidArm{sx}", (sx * 0.44, 0, 1.0), (0.10, 0.14, 0.34), skin, root)
-        box(f"KidEye{sx}", (sx * 0.14, -0.27, 1.66), (0.045, 0.02, 0.06), dark, root, bevel=0)
-    box("KidMouth", (0, -0.27, 1.48), (0.10, 0.02, 0.025), dark, root, bevel=0)
+        box(f"KidLeg{sx}", (sx * 0.16, 0, 0.32), (0.13, 0.16, 0.32), jeans_m, root)
+        box(f"KidShoe{sx}", (sx * 0.16, -0.05, 0.05), (0.15, 0.20, 0.06), mat(f"Shoe{sx}", "#4A3220"), root)
+        arm = box(f"KidSleeve{sx}", (sx * 0.45, 0, 1.18), (0.10, 0.14, 0.16), shirt_m, root)
+        arm.rotation_euler = (0, 0, math.radians(-8 * sx))
+        fore = box(f"KidArm{sx}", (sx * 0.50, 0, 0.94), (0.09, 0.13, 0.20), skin, root)
+        fore.rotation_euler = (0, 0, math.radians(-8 * sx))
+        if sx > 0: arm_r = fore
+        box(f"KidHand{sx}", (sx * 0.55, 0, 0.72), (0.10, 0.13, 0.10), skin, root)
 
-    # camera: narrow tall frame, subject closer, slow push-in + pan (never still)
-    cam_data = bpy.data.cameras.new("Cam"); cam_data.lens = 35
-    cam = bpy.data.objects.new("Camera", cam_data); sc.collection.objects.link(cam)
-    sc.camera = cam
-    cam.location = (0, -7.5, 1.7); cam.rotation_euler = (math.radians(90), 0, 0)
-    cam.keyframe_insert("location", frame=1)
-    cam.location = (0.8, -5.6, 1.55); cam.keyframe_insert("location", frame=frames)
-
-    # kid walks in and bobs
+    walk_end = int(frames * 0.55)
     for f in range(1, frames + 1, 10):
-        t = f / frames
-        root.location = (-0.9 + 1.5 * t, -0.6, abs(math.sin(f * 0.35)) * 0.07)
+        t = min(1.0, f / walk_end)
+        bob = abs(math.sin(f * 0.35)) * 0.07 if f <= walk_end else 0.0
+        root.location = (-0.9 + 1.4 * t, -0.6, bob)
         root.keyframe_insert("location", frame=f)
     root.keyframe_insert("location", frame=frames)
+    base_z = arm_r.rotation_euler.z
+    for f, dz in ((1, 0), (int(frames * 0.72), 0), (int(frames * 0.78), -0.9),
+                  (int(frames * 0.86), -0.3), (int(frames * 0.94), -0.9), (frames, -0.5)):
+        arm_r.rotation_euler.z = base_z + dz
+        arm_r.keyframe_insert("rotation_euler", frame=max(1, min(frames, f)))
+
+    # --- camera cuts like the reference: wide -> face close -> lamps -> hero
+    cam_data = bpy.data.cameras.new("Cam"); cam_data.lens = 42
+    cam = bpy.data.objects.new("Camera", cam_data); sc.collection.objects.link(cam)
+    sc.camera = cam
+    cam.rotation_euler = (math.radians(89), 0, 0)
+    # (frame, location) pairs; a 1-frame jump = a hard cut
+    A, B, C, D = (0.30, 0.34), (0.45, 0.35), (0.62, 0.72), (0.82, 1.0)
+    shots = [
+        (1, (-0.5, -6.8, 1.55)), (int(frames * A[0]), (-0.1, -5.9, 1.45)),          # wide town
+        (int(frames * A[0]) + 1, (0.1, -2.4, 1.68)), (int(frames * B[1] * 0.8), (0.35, -2.1, 1.62)),  # face close-up
+        (int(frames * B[0]) + 1, (-1.85, -2.1, 2.32)), (int(frames * C[1]), (-1.55, -1.9, 2.25)),     # lamp eyes close-up
+        (int(frames * C[0]) + 1, (0.75, -3.4, 1.45)), (frames, (0.55, -2.9, 1.38)),  # hero wave close
+    ]
+    for f, loc in shots:
+        cam.location = loc
+        cam.keyframe_insert("location", frame=max(1, min(frames, f)))
 
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "roblox_town.blend"))
     sc.render.filepath = os.path.join(out, "frame_")
     bpy.ops.render.render(animation=True)
-    print("RENDERED", out, frames, "frames")
+    print("RENDERED", out, frames, "frames engine", engine)
 
 if __name__ == "__main__":
     main()

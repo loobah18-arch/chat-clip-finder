@@ -5,7 +5,7 @@ Follows the Finn x Blender Roblox 3D workflow design rules:
 1080x1920-style vertical (rendered at half size here, 540x960),
 R6-style block characters with drawn flat faces, bright flat town,
 sky gradient #B8D9FF -> #3378F7, two-tone grass, one-word captions
-(Montserrat ExtraBold style, white, thick black outline, key nouns red,
+(Montserrat ExtraBold style, white, thick black outline, key nouns yellow,
 middle of the screen at 64% height), camera always pushing/panning,
 something moves in every frame. One test frame first, then full render.
 Adds a free edge-tts kid narration if the network allows it.
@@ -206,7 +206,7 @@ def frame(t, seed=7):
     fnt = font(size)
     while d.textlength(word, font=fnt) > W * 0.88 and size > 30:
         size -= 6; fnt = font(size)
-    fill = (236, 28, 36) if word.strip(".,") in KEY else "white"
+    fill = (255, 204, 0) if word.strip(".,") in KEY else "white"  # yellow key words, like the reference channel
     txt(d, W/2, cap_y, word, fnt, fill=fill)
     return img
 

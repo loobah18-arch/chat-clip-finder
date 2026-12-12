@@ -109,15 +109,16 @@ def face_material(name, kind):
         for x in range(46, 83):  # wavy worried mouth, like the reference
             y = round(48 + 4 * math.sin((x - 46) / 5.5))
             for dy in (-1, 0, 1): ink.add((x, y + dy))
-    else:  # smug: wink + smirk
+    else:  # smug: wink + raised brow + smirk
         disc(44, 74, 6)
-        line(76, 74, 92, 74)
-        line(74, 94, 94, 90)
-        line(50, 50, 80, 57, 4)
+        line(74, 70, 84, 75); line(84, 75, 94, 70)  # wink curve
+        line(34, 90, 54, 94)                        # calm brow
+        line(72, 92, 84, 98); line(84, 98, 96, 92)  # raised brow over wink
+        line(48, 46, 76, 52, 4)                     # smirk
     def fn(x, y):
         # Opaque skin-colour background (matching the head) instead of alpha:
         # transparent planes made Cycles ~8x slower per frame in measurements.
-        return (0.08, 0.06, 0.08) if (x, y) in ink else (0.961, 0.804, 0.188)
+        return (0.08, 0.06, 0.08) if (x, y) in ink else (0.98, 0.86, 0.32)
     m = canvas_mat(name, 128, 128, fn, alpha=True)
     img = m.node_tree.nodes["Image Texture"].image
     px = list(img.pixels)
@@ -154,7 +155,7 @@ def main():
             except Exception:
                 continue
     if engine == 'CYCLES':
-        sc.cycles.samples = 8; sc.cycles.use_denoising = True
+        sc.cycles.samples = 6; sc.cycles.use_denoising = True
         # Flat toon scene: deep light bounces only burn CPU (measured ~47s/frame before)
         sc.cycles.max_bounces = 4
         sc.cycles.diffuse_bounces = 2
@@ -331,7 +332,7 @@ def main():
         bpy.ops.mesh.primitive_plane_add(size=1.0, location=(0, -0.275, 1.62))
         fp = bpy.context.object; fp.name = f"Face_{kind}"
         fp.rotation_euler = (math.radians(90), 0, 0)
-        fp.scale = (0.52, 0.46, 1)
+        fp.scale = (0.46, 0.40, 1)
         fp.data.materials.append(face_material(f"FaceTex_{kind}", kind))
         fp.parent = root
         faces[kind] = fp
@@ -376,13 +377,16 @@ def main():
     cam = bpy.data.objects.new("Camera", cam_data); sc.collection.objects.link(cam)
     sc.camera = cam
     cam.rotation_euler = (math.radians(89), 0, 0)
-    # (frame, location) pairs; a 1-frame jump = a hard cut
-    A, B, C, D = (0.30, 0.34), (0.45, 0.35), (0.62, 0.72), (0.82, 1.0)
+    # (frame, location) pairs; a 1-frame jump = a hard cut.
+    # Segments: wide 0-25% -> face close-up 25-55% -> lamp eyes 55-78% -> hero 78-100%.
+    # Camera x tracks the kid (he walks x -0.9 -> 0.5 during the first 55%).
+    def fr(x):
+        return max(1, min(frames, int(frames * x)))
     shots = [
-        (1, (-0.5, -6.8, 1.55)), (int(frames * A[0]), (-0.1, -5.9, 1.45)),          # wide town
-        (int(frames * A[0]) + 1, (0.1, -2.4, 1.68)), (int(frames * B[1] * 0.8), (0.35, -2.1, 1.62)),  # face close-up
-        (int(frames * B[0]) + 1, (-1.85, -2.1, 2.32)), (int(frames * C[1]), (-1.55, -1.9, 2.25)),     # lamp eyes close-up
-        (int(frames * C[0]) + 1, (0.75, -3.4, 1.45)), (frames, (0.55, -2.9, 1.38)),  # hero wave close
+        (1, (-0.2, -9.0, 1.90)), (fr(0.25), (0.1, -8.2, 1.70)),              # wide town
+        (fr(0.25) + 1, (0.0, -2.9, 1.66)), (fr(0.55), (0.45, -2.6, 1.60)),    # face close-up (tracks kid)
+        (fr(0.55) + 1, (-1.85, -1.7, 2.30)), (fr(0.78), (-1.70, -1.9, 2.24)),  # lamp eyes close-up
+        (fr(0.78) + 1, (0.55, -3.7, 1.48)), (frames, (0.52, -3.2, 1.42)),    # hero wave close
     ]
     for f, loc in shots:
         cam.location = loc

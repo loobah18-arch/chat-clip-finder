@@ -44,7 +44,7 @@ jobs:
       # Cycles on CPU is proven to finish on GitHub runners; Eevee under
       # software GL timed out at 30 min on 300 frames (run 48960487563).
       - name: Build the town in Blender and render frames
-        run: ROBLOX_ENGINE=CYCLES xvfb-run -a blender --background --python roblox-story/build_blender_scene.py -- --frames 180 --scale 50 --out roblox-story/out/blender
+        run: ROBLOX_ENGINE=CYCLES xvfb-run -a blender --background --python roblox-story/build_blender_scene.py -- --frames 90 --scale 50 --out roblox-story/out/blender
       - name: Encode video
         run: ffmpeg -y -framerate 30 -i roblox-story/out/blender/frame_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 20 roblox-story/out/roblox_blender.mp4
       - uses: actions/upload-artifact@v4

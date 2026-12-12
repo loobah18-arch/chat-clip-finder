@@ -1,0 +1,55 @@
+name: Roblox Blender Story
+
+# Finn x Blender workflow, from scratch:
+# 1) preview renderer makes a reference frame, then the full short (fast, always works)
+# 2) Blender job builds the same shot in real 3D and renders frames (needs a big runner)
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/roblox-blender-story]
+    paths: ["roblox-story/**", ".github/workflows/roblox-blender-story.yml"]
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          pip install -q Pillow edge-tts
+      - name: Step 1 - one reference frame first
+        run: python3 roblox-story/render_preview.py --test-frame 8.0
+      - name: Step 2 - full preview video
+        run: python3 roblox-story/render_preview.py --full
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roblox-story-preview
+          path: |
+            roblox-story/out/reference.png
+            roblox-story/out/roblox_story_preview.mp4
+          if-no-files-found: error
+
+  blender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender and ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q blender ffmpeg xvfb
+      - name: Build the town in Blender and render frames
+        run: xvfb-run -a blender --background --python roblox-story/build_blender_scene.py -- --frames 90 --scale 50 --out roblox-story/out/blender
+      - name: Encode video
+        run: ffmpeg -y -framerate 30 -i roblox-story/out/blender/frame_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 20 roblox-story/out/roblox_blender.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roblox-story-blender
+          path: |
+            roblox-story/out/roblox_blender.mp4
+            roblox-story/out/blender/roblox_town.blend
+          if-no-files-found: warn

@@ -75,7 +75,8 @@ jobs:
           [ "$END" -gt "$TOTAL" ] && END=$TOTAL
           echo "chunk $CH frames $START..$END of $TOTAL (timing total $TIMING)"
           if [ "$START" -gt "$TOTAL" ]; then
-            ffmpeg -y -v error -f lavfi -i color=black:s=540x960:d=0.04 -frames:v 1 roblox-story/out/blender/frame_0001.png || mkdir -p roblox-story/out/blender
+            mkdir -p roblox-story/out/blender
+            ffmpeg -y -v error -f lavfi -i color=black:s=540x960:d=0.04 -frames:v 1 roblox-story/out/blender/frame_0001.png
           else
             xvfb-run -a blender --background --python roblox-story/build_blender_scene.py -- \
               --frames "$TOTAL" --frame-start "$START" --frame-end "$END" \

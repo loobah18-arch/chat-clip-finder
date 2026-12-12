@@ -38,6 +38,34 @@ blender --background --python roblox-story/build_blender_scene.py -- --frames 15
 ffmpeg -framerate 30 -i roblox-story/out/blender/frame_%04d.png -c:v libx264 -pix_fmt yuv420p roblox-story/out/roblox_blender.mp4
 ```
 
+## Permanent weekly factory (3 videos per week)
+
+Workflow: `.github/workflows/roblox-weekly.yml` on the **main** branch.
+It runs automatically every **Monday, Wednesday and Friday at 15:07 UTC**
+(schedules only run from the default branch, so this merged to main).
+
+How one video is made, step by step:
+
+1. **Plan** — picks a story from `stories.json` (3 original town-rule
+   stories; weekday + week rotation), makes the narrator voice, and
+   counts the frames from the voice length (about 33 seconds = ~980 frames).
+2. **16 chunk workers in parallel** (5 at a time) — each renders only its
+   slice of frames in Blender with Eevee, burns the word-by-word captions
+   (yellow key words), and encodes a small video piece.
+3. **Assemble** — joins the 16 pieces and the voice into one MP4,
+   saved as the run artifact `roblox-weekly-video` for 30 days.
+
+Measured speed (Dec 2026 test runs): Eevee about **15 seconds per frame**
+on GitHub's free standard runners, so one full video is about
+62 frames per worker ≈ 16 minutes each, roughly **70 minutes wall time**
+per video, unattended. Three scheduled runs a week therefore fit easily,
+and the public repo's standard runners are free.
+
+To make one by hand: Actions → **Roblox Weekly Videos** → Run workflow.
+Leave `test_mode` off for a full video, or on for a fast 3-second proof.
+Add new stories by editing `stories.json` (voice text, key words,
+`day`/`night` palette, shirt and hair colours).
+
 ## Story used for the first test video
 
 Original mini story (about 33 seconds): "In this town, there is one strange rule.

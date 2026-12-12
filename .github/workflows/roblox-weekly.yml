@@ -1,7 +1,8 @@
 name: Roblox Weekly Videos
 
 # Permanent factory: 3 Blender 3D story videos per week, free on standard
-# GitHub runners (public repo). Mon/Wed/Fri 15:00 UTC.
+# GitHub runners (public repo). Mon/Wed/Fri 15:07 UTC (:07 avoids the
+# top-of-hour congestion where GitHub drops/delays scheduled runs).
 # 1) plan job: pick story, make the voice, count frames from its length
 # 2) 16 chunk jobs (5 at a time) render frame slices with Eevee under
 #    software GL (~20s/frame measured; Cycles on this scene measured
@@ -9,7 +10,7 @@ name: Roblox Weekly Videos
 # 3) assemble job joins segments + voice into the final MP4 artifact
 on:
   schedule:
-    - cron: "0 15 * * 1,3,5"
+    - cron: "7 15 * * 1,3,5"
   workflow_dispatch:
     inputs:
       story_id:

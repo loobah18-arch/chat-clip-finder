@@ -9,7 +9,17 @@ Run:  blender --background --python build_blender_scene.py -- \
         --frames 300 --scale 50 --out out/blender
 Env:  ROBLOX_FRAMES / ROBLOX_SCALE / ROBLOX_OUT / ROBLOX_ENGINE=CYCLES
 """
-import bpy, math, os, random, sys
+import bpy, json, math, os, random, sys
+
+PALETTES = {
+    "day": dict(sky_h="#B8D9FF", sky_z="#3378F7", sun_e=3.5, sun_c="#FFF1D6",
+                bulb=2.5, win=1.4, grass=("#3D8C21", "#4FA32B")),
+    "night": dict(sky_h="#212B54", sky_z="#060917", sun_e=0.55, sun_c="#9EB8FF",
+                  bulb=4.5, win=2.4, grass=("#336B24", "#42802B")),
+}
+
+def hex01(hexcol):
+    return tuple(int(hexcol[i:i+2], 16) / 255 for i in (1, 3, 5))
 
 def srgb(hexcol):
     return tuple(((int(hexcol[i:i+2], 16) / 255) ** 2.2) for i in (1, 3, 5)) + (1.0,)
@@ -120,7 +130,14 @@ def main():
     def arg(flag, env, default):
         if flag in argv: return argv[argv.index(flag) + 1]
         return os.environ.get(env, default)
-    frames = int(arg("--frames", "ROBLOX_FRAMES", "300"))
+    frames = int(arg("--frames", "ROBLOX_FRAMES", "300"))  # total story frames (all chunks)
+    chunk_start = int(arg("--frame-start", "ROBLOX_FRAME_START", "1"))
+    chunk_end = int(arg("--frame-end", "ROBLOX_FRAME_END", str(frames)))
+    story_id = arg("--story", "ROBLOX_STORY", "lamps-blink")
+    here = os.path.dirname(os.path.abspath(__file__))
+    stories = json.load(open(os.path.join(here, "stories.json")))["stories"]
+    story = next(s for s in stories if s["id"] == story_id)
+    pal = PALETTES[story.get("palette", "day")]
     pct = int(arg("--scale", "ROBLOX_SCALE", "50"))
     out = arg("--out", "ROBLOX_OUT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "blender"))
     engine_env = os.environ.get("ROBLOX_ENGINE", "")
@@ -144,7 +161,7 @@ def main():
     sc.render.resolution_x, sc.render.resolution_y = 1080, 1920
     sc.render.resolution_percentage = pct
     sc.render.fps = 30
-    sc.frame_start, sc.frame_end = 1, frames
+    sc.frame_start, sc.frame_end = max(1, chunk_start), min(frames, chunk_end)
     sc.view_settings.view_transform = 'Standard'
 
     # Sky gradient by view height: #B8D9FF horizon -> #3378F7 zenith
@@ -155,21 +172,26 @@ def main():
     mr = nt.nodes.new("ShaderNodeMapRange")
     mr.inputs["From Min"].default_value = -0.05; mr.inputs["From Max"].default_value = 0.55
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].color = srgb("#B8D9FF")
-    ramp.color_ramp.elements[1].color = srgb("#3378F7")
+    ramp.color_ramp.elements[0].color = srgb(pal["sky_h"])
+    ramp.color_ramp.elements[1].color = srgb(pal["sky_z"])
     nt.links.new(tc.outputs["Normal"], sep.inputs["Vector"])
     nt.links.new(sep.outputs["Z"], mr.inputs["Value"])
     nt.links.new(mr.outputs["Result"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], bg.inputs["Color"]); bg.inputs["Strength"].default_value = 0.9
 
-    sun_data = bpy.data.lights.new("Sun", 'SUN'); sun_data.energy = 3.5
-    sun_data.color = srgb("#FFF1D6")[:3]
+    sun_data = bpy.data.lights.new("Sun", 'SUN'); sun_data.energy = pal["sun_e"]
+    sun_data.color = srgb(pal["sun_c"])[:3]
     sun = bpy.data.objects.new("Sun", sun_data); sc.collection.objects.link(sun)
     sun.rotation_euler = (math.radians(48), 0, math.radians(35))
 
     # ---- textured materials (canvas paintings, like the reference outfits/sets)
     rng = random.Random(42)
-    grass_px = [(rng.random(), (61 + rng.random() * 18) / 255, rng.random() * 0.12) for _ in range(256 * 256)]
+    g1, g2 = hex01(pal["grass"][0]), hex01(pal["grass"][1])
+    grass_px = []
+    for _ in range(256 * 256):
+        base = g1 if rng.random() < 0.62 else g2
+        j = (rng.random() - 0.5) * 0.05
+        grass_px.append(tuple(max(0.0, min(1.0, c + j)) for c in base))
     gi = [0]
     def grass_fn(x, y):
         gi[0] += 1
@@ -186,8 +208,9 @@ def main():
         v = 0.62 + ((x // 32 * 3 + row * 7) % 4) * 0.05
         return (v, v * 0.36, v * 0.24)
     brick_m = canvas_mat("BrickTex", 128, 128, brick_fn, repeat=(3, 2))
+    shirt_a, shirt_b = hex01(story["shirt"][0]), hex01(story["shirt"][1])
     def stripes_fn(x, y):
-        return (0.98, 0.76, 0.22) if (y // 18) % 2 == 0 else (0.97, 0.96, 0.92)
+        return shirt_a if (y // 18) % 2 == 0 else shirt_b
     shirt_m = canvas_mat("StripeShirt", 128, 128, stripes_fn, repeat=(1, 2))
     def jeans_fn(x, y):
         base = (0.20, 0.32, 0.72)
@@ -197,8 +220,8 @@ def main():
     jeans_m = canvas_mat("JeansTex", 128, 128, jeans_fn)
 
     line_m = mat("Line", "#FAC726"); walk_m = mat("Sidewalk", "#B9BDC2")
-    skin = mat("Skin", "#F5CD30"); hair_m = mat("Hair", "#8A2A14")
-    dark = mat("Dark", "#1A1428"); bulb_m = mat("Bulb", "#FFD65A", emit=2.5)
+    skin = mat("Skin", "#F5CD30"); hair_m = mat("Hair", story["hair"])
+    dark = mat("Dark", "#1A1428"); bulb_m = mat("Bulb", "#FFD65A", emit=pal["bulb"])
     trunk = mat("Trunk", "#6E4623"); leaf = mat("Leaf", "#2E8232"); roof_m = mat("Roof", "#8A4A2E")
 
     box("Ground", (0, 4, -0.25), (16, 11, 0.25), grass_m, bevel=0)
@@ -218,7 +241,7 @@ def main():
     def house(x, y, wall_mat, s=1.15):
         box(f"House{x}", (x, y, 1.05 * s), (1.25 * s, 0.9 * s, 1.05 * s), wall_mat)
         prism(f"Roof{x}", (x, y, 2.1 * s), 2.9 * s, 2.1 * s, 0.85 * s, roof_m)
-        win = mat(f"Win{x}", "#FFDC82", emit=1.4)
+        win = mat(f"Win{x}", "#FFDC82", emit=pal["win"])
         for dx in (-0.62, 0.62):
             box(f"Win{x}{dx}", (x + dx * s, y - 0.92 * s, 1.35 * s), (0.24 * s, 0.05, 0.32 * s), win, bevel=0)
         box(f"Door{x}", (x, y - 0.92 * s, 0.55 * s), (0.24 * s, 0.05, 0.55 * s), mat(f"DoorM{x}", "#5A3A22"), bevel=0)

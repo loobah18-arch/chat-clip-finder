@@ -4,10 +4,9 @@ name: Roblox Blender Story
 # 1) preview renderer makes a reference frame, then the full short (fast, always works)
 # 2) Blender job builds the same shot in real 3D and renders frames (needs a big runner)
 on:
+  # Manual test workflow only. The permanent Mon/Wed/Fri factory is
+  # roblox-weekly.yml — pushing code must not start both.
   workflow_dispatch:
-  push:
-    branches: [feature/roblox-blender-story]
-    paths: ["roblox-story/**", ".github/workflows/roblox-blender-story.yml"]
 
 jobs:
   preview:

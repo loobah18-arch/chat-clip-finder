@@ -1,0 +1,31 @@
+{
+  "stories": [
+    {
+      "id": "lamps-blink",
+      "title": "In this town, the lamps blink back",
+      "voice_text": "In this town, there is one strange rule. If you blink too loud, the street lamps blink right back. Nobody believed it, until last Tuesday, when Milo blinked twice at breakfast, and every lamp on his street opened its eyes and stared straight at him. His mum whispered, do not blink again. But Milo was not scared. He was curious. That night, he practiced the quietest blink ever. One tiny, slow blink, without a single sound. Then he walked to the biggest lamp in town, took a deep breath, and whispered, watch this!",
+      "key_words": ["town", "rule", "blink", "loud", "lamps", "Tuesday", "eyes", "scared", "curious", "quietest", "whispered"],
+      "palette": "day",
+      "shirt": ["#F5C537", "#F7F3E8"],
+      "hair": "#8A2A14"
+    },
+    {
+      "id": "moon-hums",
+      "title": "In this town, the moon hums back",
+      "voice_text": "In this town, there is one strange rule. If you hum before bed, the moon hums right back. Nobody believed it until last Friday, when Zara hummed one tiny tune into her pillow. The whole sky hummed it back, note for note. Her brother laughed and hummed it louder. Bad idea. Every lamp in town hummed it too, and the curtains started dancing. Zara was not scared. She was curious. So that night she hummed the quietest tune ever, one tiny note, softer than a whisper. Then she opened her window, took a deep breath, and waited for the sky to answer.",
+      "key_words": ["town", "rule", "hum", "bed", "moon", "Friday", "sky", "louder", "scared", "curious", "quietest", "whisper"],
+      "palette": "night",
+      "shirt": ["#2BB3A3", "#F7F3E8"],
+      "hair": "#241A20"
+    },
+    {
+      "id": "sock-mountain",
+      "title": "In this town, the machines keep your socks",
+      "voice_text": "In this town, there is one strange rule. If you lose one sock, the washing machines keep it forever. Nobody believed it until last Monday, when Milo lost one red sock in the laundry. By Friday there was a hill of socks behind the laundromat, and every machine was spinning stripes and stars. His sister giggled and threw in a glove. Much worse. The whole hill started humming and glowing. Milo was not scared. He was curious. So he folded one perfect sock, tied it with a ribbon, took a deep breath, and whispered, trade you one for one.",
+      "key_words": ["town", "rule", "lose", "sock", "machines", "forever", "Monday", "Friday", "hill", "glowing", "scared", "curious", "whispered"],
+      "palette": "day",
+      "shirt": ["#F27FA5", "#F7F3E8"],
+      "hair": "#D96C1E"
+    }
+  ]
+}

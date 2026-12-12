@@ -52,6 +52,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
         chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
@@ -81,7 +82,7 @@ jobs:
             python3 roblox-story/caption_frames.py --story "${{ needs.plan.outputs.story_id }}" \
               --start "$START" --timing-total "$TIMING" --frames-dir roblox-story/out/blender
           fi
-          ffmpeg -y -v error -framerate 30 -i roblox-story/out/blender/frame_%04d.png \
+          ffmpeg -y -v error -framerate 30 -start_number "$START" -i roblox-story/out/blender/frame_%04d.png \
             -c:v libx264 -pix_fmt yuv420p -crf 20 roblox-story/out/segment_$(printf %02d $CH).mp4
       - uses: actions/upload-artifact@v4
         with:

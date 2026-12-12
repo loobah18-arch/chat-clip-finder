@@ -115,13 +115,14 @@ def face_material(name, kind):
         line(74, 94, 94, 90)
         line(50, 50, 80, 57, 4)
     def fn(x, y):
-        return (0.08, 0.06, 0.08) if (x, y) in ink else (0.0, 0.0, 0.0)
-    # canvas_mat writes alpha=1 from fn colours; patch alpha by re-doing pixels:
+        # Opaque skin-colour background (matching the head) instead of alpha:
+        # transparent planes made Cycles ~8x slower per frame in measurements.
+        return (0.08, 0.06, 0.08) if (x, y) in ink else (0.961, 0.804, 0.188)
     m = canvas_mat(name, 128, 128, fn, alpha=True)
     img = m.node_tree.nodes["Image Texture"].image
     px = list(img.pixels)
     for i in range(128 * 128):
-        px[i * 4 + 3] = 1.0 if (i % 128, i // 128) in ink else 0.0
+        px[i * 4 + 3] = 1.0
     img.pixels = px
     return m
 
@@ -154,6 +155,13 @@ def main():
                 continue
     if engine == 'CYCLES':
         sc.cycles.samples = 8; sc.cycles.use_denoising = True
+        # Flat toon scene: deep light bounces only burn CPU (measured ~47s/frame before)
+        sc.cycles.max_bounces = 4
+        sc.cycles.diffuse_bounces = 2
+        sc.cycles.glossy_bounces = 2
+        sc.cycles.transmission_bounces = 0
+        sc.cycles.volume_bounces = 0
+        sc.cycles.transparent_max_bounces = 2
     else:
         try: sc.eevee.taa_render_samples = 32
         except Exception: pass
@@ -236,7 +244,7 @@ def main():
         if abs(x) < 1.6: continue
         bpy.ops.mesh.primitive_uv_sphere_add(radius=0.07, location=(x, y, 0.09))
         fl = bpy.context.object; fl.name = f"Flower{i}"
-        fl.data.materials.append(mat(f"FlowerM{i}", flower_cols[i % 3], emit=0.4))
+        fl.data.materials.append(mat(f"FlowerM{i}", flower_cols[i % 3]))
 
     def house(x, y, wall_mat, s=1.15):
         box(f"House{x}", (x, y, 1.05 * s), (1.25 * s, 0.9 * s, 1.05 * s), wall_mat)

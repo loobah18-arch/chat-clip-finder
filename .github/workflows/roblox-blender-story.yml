@@ -23,7 +23,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
           pip install -q Pillow edge-tts
       - name: Step 1 - one reference frame first
-        run: python3 roblox-story/render_preview.py --test-frame 8.0
+        run: python3 roblox-story/render_preview.py --test-frame 28.0
       - name: Step 2 - full preview video
         run: python3 roblox-story/render_preview.py --full
       - uses: actions/upload-artifact@v4

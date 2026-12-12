@@ -14,8 +14,9 @@ import argparse, math, os, random, subprocess, sys
 
 W, H = 540, 960
 FPS = 24
-DUR = 10.0  # seconds
-WORDS = "In this town if you blink too loud the street lamps blink right back Me I invented the quietest blink Watch this".split()
+DUR = 33.0  # seconds: full Short-length story; matches the measured voice length for WORDS
+WORDS = "In this town there is one strange rule if you blink too loud the street lamps blink right back Nobody believed it until last Tuesday when Milo blinked twice at breakfast and every lamp on his street opened its eyes and stared straight at him His mum whispered do not blink again but Milo was not scared he was curious That night he practiced the quietest blink ever one tiny slow blink without a single sound Then he walked to the biggest lamp in town took a deep breath and whispered watch this".split()
+VOICE_TEXT = "In this town, there is one strange rule. If you blink too loud, the street lamps blink right back. Nobody believed it, until last Tuesday, when Milo blinked twice at breakfast, and every lamp on his street opened its eyes and stared straight at him. His mum whispered, do not blink again. But Milo was not scared. He was curious. That night, he practiced the quietest blink ever. One tiny, slow blink, without a single sound. Then he walked to the biggest lamp in town, took a deep breath, and whispered, watch this!"
 KEY = {"town", "blink", "lamps", "quietest", "Watch"}
 FONT_CANDIDATES = [
     os.path.join(os.path.dirname(__file__), "..", "assets", "fonts", "Montserrat-Black.ttf"),
@@ -171,8 +172,8 @@ def frame(t, seed=7):
         for dx, dy, r in ((0, -20, 52), (-32, 8, 38), (32, 8, 38)):
             d.ellipse([tx2 + dx - r, horizon + 40 + dy - r, tx2 + dx + r, horizon + 40 + dy + r], fill=(46, 130, 50), outline=(42, 27, 61), width=3)
     # story beats
-    beat = 0 if t < 3.2 else (1 if t < 6.4 else 2)
-    kid_x = lerp(W*0.22, W*0.46, min(1, t / 6.0)) - pan * 0.55
+    beat = 0 if prog < 0.30 else (1 if prog < 0.62 else 2)
+    kid_x = lerp(W*0.22, W*0.46, min(1, t / (dur * 0.55))) - pan * 0.55
     ground = horizon + 210
     if beat == 2:  # push-in close on the smug kid, head below the caption line
         kid_x = W * 0.5 - pan * 0.3
@@ -187,7 +188,7 @@ def frame(t, seed=7):
     for lx in (W*0.20 - pan*0.85, W*0.80 - pan*0.85):
         lamp(d, lx, horizon + 190, 1.0, lamp_on, 1.0 if lamp_on else 0.25, 1 if kid_x > lx else -1)
     head_y = block_kid(d, kid_x, ground, ks, expr, walk)
-    if beat == 2:  # sparkles: the quiet blink worked
+    if beat == 2 and prog > 0.85:  # sparkles: the quiet blink worked
         for ang in (0.4, 2.2, 4.0):
             sx, sy = kid_x + math.cos(ang) * 120, head_y + math.sin(ang) * 30
             pts = []
@@ -212,7 +213,7 @@ def frame(t, seed=7):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "out"))
-    ap.add_argument("--test-frame", type=float, default=8.0, help="seconds: render only this frame (reference check)")
+    ap.add_argument("--test-frame", type=float, default=28.0, help="seconds: render only this frame (reference check)")
     ap.add_argument("--full", action="store_true", help="render the whole preview video")
     ap.add_argument("--no-voice", action="store_true")
     a = ap.parse_args()
@@ -236,7 +237,7 @@ def main():
         try:
             mp3 = os.path.join(a.out, "voice.mp3")
             subprocess.run([sys.executable, "-m", "edge_tts", "--voice", "en-US-GuyNeural",
-                            "--rate=+8%", "--text", "In this town, if you blink too loud, the street lamps blink right back. Me? I invented the quietest blink. Watch this!",
+                            "--rate=+8%", "--text", VOICE_TEXT,
                             "--write-media", mp3], check=True, timeout=120,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run(["ffmpeg", "-y", "-i", silent, "-i", mp3, "-c:v", "copy", "-c:a", "aac", "-shortest", final],

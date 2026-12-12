@@ -40,5 +40,8 @@ ffmpeg -framerate 30 -i roblox-story/out/blender/frame_%04d.png -c:v libx264 -pi
 
 ## Story used for the first test video
 
-Original mini story: "In this town, if you blink too loud, the street lamps blink
-right back. Me? I invented the quietest blink. Watch this!"
+Original mini story (about 33 seconds): "In this town, there is one strange rule.
+If you blink too loud, the street lamps blink right back. Nobody believed it,
+until last Tuesday, when Milo blinked twice at breakfast... That night, he
+practiced the quietest blink ever... Then he walked to the biggest lamp in
+town, took a deep breath, and whispered, watch this!"

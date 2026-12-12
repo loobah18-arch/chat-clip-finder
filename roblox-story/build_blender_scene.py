@@ -164,7 +164,7 @@ def main():
         sc.cycles.volume_bounces = 0
         sc.cycles.transparent_max_bounces = 2
     else:
-        try: sc.eevee.taa_render_samples = 32
+        try: sc.eevee.taa_render_samples = 16
         except Exception: pass
     print("ENGINE", engine)
     sc.render.resolution_x, sc.render.resolution_y = 1080, 1920

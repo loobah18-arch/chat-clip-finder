@@ -3,8 +3,9 @@ name: Roblox Weekly Videos
 # Permanent factory: 3 Blender 3D story videos per week, free on standard
 # GitHub runners (public repo). Mon/Wed/Fri 15:00 UTC.
 # 1) plan job: pick story, make the voice, count frames from its length
-# 2) 10 chunk jobs in parallel render frames with Cycles CPU (Eevee timed
-#    out under software GL), burn captions, encode small segments
+# 2) 16 chunk jobs (5 at a time) render frame slices with Eevee under
+#    software GL (~20s/frame measured; Cycles on this scene measured
+#    ~47s/frame), burn captions, encode small segments
 # 3) assemble job joins segments + voice into the final MP4 artifact
 on:
   schedule:
@@ -49,12 +50,12 @@ jobs:
   chunk:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 5
       matrix:
-        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,7 +69,7 @@ jobs:
         run: |
           TOTAL=${{ needs.plan.outputs.frames_render }}
           TIMING=${{ needs.plan.outputs.frames_voice }}
-          CH=${{ matrix.chunk }}; N=10
+          CH=${{ matrix.chunk }}; N=16
           PER=$(( (TOTAL + N - 1) / N ))
           START=$(( CH * PER + 1 )); END=$(( START + PER - 1 ))
           [ "$END" -gt "$TOTAL" ] && END=$TOTAL
@@ -76,7 +77,7 @@ jobs:
           if [ "$START" -gt "$TOTAL" ]; then
             ffmpeg -y -v error -f lavfi -i color=black:s=540x960:d=0.04 -frames:v 1 roblox-story/out/blender/frame_0001.png || mkdir -p roblox-story/out/blender
           else
-            ROBLOX_ENGINE=CYCLES xvfb-run -a blender --background --python roblox-story/build_blender_scene.py -- \
+            xvfb-run -a blender --background --python roblox-story/build_blender_scene.py -- \
               --frames "$TOTAL" --frame-start "$START" --frame-end "$END" \
               --story "${{ needs.plan.outputs.story_id }}" --scale 50 --out roblox-story/out/blender
             python3 roblox-story/caption_frames.py --story "${{ needs.plan.outputs.story_id }}" \

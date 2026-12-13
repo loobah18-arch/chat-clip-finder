@@ -121,12 +121,29 @@ def is_english_candidate(title, language=""):
     return True
 
 
+# Movie watch-alongs / reactions / chat streams from followed streamers are not gameplay,
+# whatever the title's keywords say (e.g. Kai Cenat watching every Marvel movie).
+NON_GAME_TITLE_RE = re.compile(
+    r"\b(watching|watch\s*party|movies?\b|films?\b|just\s+chatting|karaoke|"
+    r"react(s|ing)?\s+to|talking\s+to\s+chat)\b", re.I)
+NON_GAME_CATEGORIES = {
+    "just chatting", "irl", "music", "movies & tv", "movies and tv",
+    "special events", "react", "reaction", "karaoke", "talking",
+}
+
+
+def is_non_game_category(name):
+    return str(name or "").strip().lower() in NON_GAME_CATEGORIES
+
+
 def is_other_game_gameplay(title):
     """Gameplay from a followed streamer that is NOT GTA 6."""
     t = title or ""
     if not is_english_candidate(t):
         return False
     if GTA6_RE.search(t):
+        return False
+    if NON_GAME_TITLE_RE.search(t):
         return False
     if NOT_GAMEPLAY_RE.search(t):
         return False
@@ -140,6 +157,8 @@ def is_gta6_gameplay(title, game="gta6", category_gta6=False):
         return is_game_gameplay(title, game)
     t = title or ""
     if not is_english_candidate(t):
+        return False
+    if NON_GAME_TITLE_RE.search(t):
         return False
     if not category_gta6 and not GTA6_RE.search(t):
         return False
@@ -283,6 +302,7 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                     "channel": v.get("user_name", ""), "views": int(v.get("view_count") or 0),
                     "duration": float(dur), "live_status": "was_live", "platform": "twitch",
                     "origin": "twitch", "gameplay_hint": True, "category_gta6": bool(v.get("_cat_verified")),
+                    "category": v.get("game_name") or "",
                     "language": (v.get("language") or "").lower(),
                     "followed": v.get("user_login", "").lower() in {l.lower() for l in logins}})
     return out
@@ -324,6 +344,8 @@ def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cook
             skip("too short"); continue  # Shorts and short edits: nothing left to clip
         if not is_english_candidate(c.get("title", ""), c.get("language", "")):
             skip("non-english"); continue
+        if is_non_game_category(c.get("category")):
+            skip("non-game category"); continue
         if not is_gta6_gameplay(c["title"], game, category_gta6=bool(c.get("category_gta6"))):
             skip("not gameplay of this game"); continue
         # some regions/runners get no view count from search: the search is already sorted by views

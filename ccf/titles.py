@@ -288,7 +288,9 @@ def _tc(text):
 
 def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None):
     rnd = random.Random(seed if seed is not None else rank)
-    hook = fixed_hook or rnd.choice(HOOKS.get(kind) or HOOKS[None])
+    # HOOKS["game"] is GTA 6-flavoured; never use it for other games.
+    pool = HOOKS[None] if (kind == "game" and game not in ("gta6", "gta")) else (HOOKS.get(kind) or HOOKS[None])
+    hook = fixed_hook or rnd.choice(pool)
     who = streamer.strip()
     clean_handle = who.lstrip("@") if who else ""
     who_label = f"@{clean_handle}" if clean_handle else "this streamer"
@@ -507,7 +509,8 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
             updated["hook"] = llm_pick["hook"]
     else:
         context = " ".join(x for x in [transcript_text, " ".join(chat_samples), source_title] if x)
-        theme = _match_theme(context)
+        # SCENE_THEMES titles all say GTA 6 / Vice City; only use them on GTA 6 clips.
+        theme = _match_theme(context) if game in ("gta6", "gta") else None
         rnd = random.Random(rank + len(transcript_text))
         emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
         quote = _extract_punchy_quote(transcript_text)

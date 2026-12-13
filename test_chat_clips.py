@@ -989,6 +989,22 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertFalse(ok6, "Mostly-frozen loading screen transition must be rejected")
             self.assertIn("loading/paused", reason6)
 
+    def test_movie_watchalong_is_not_gameplay_and_gets_no_gta_title(self):
+        # Regression: a Kai Cenat Marvel watch-along VOD was clipped and titled "GTA 6 Physics".
+        from ccf import discover, titles
+        watchalong = "🍿WATCHING EVERY MARVEL MOVIE ON STREAM: The Avengers (2012)🍿"
+        self.assertFalse(discover.is_other_game_gameplay(watchalong))
+        self.assertFalse(discover.is_gta6_gameplay(watchalong, "gta6", category_gta6=True))
+        self.assertTrue(discover.is_other_game_gameplay("Elden Ring DLC final boss gameplay"))
+        self.assertTrue(discover.is_non_game_category("Just Chatting"))
+        self.assertFalse(discover.is_non_game_category("Grand Theft Auto VI"))
+        meta = {"title": "x", "hook": "y", "ig_comment": {"text": "hi"}}
+        words = [{"w": w} for w in "he fell down and everyone screamed he is dead".split()]
+        grounded = titles.ground_to_clip(meta, words=words, chat_messages=[],
+                                         source_title=watchalong, streamer="KaiCenat",
+                                         game="other", kind="shock", rank=1)
+        self.assertNotIn("GTA", grounded["title"])
+
     def test_followed_twitch_user_without_gta6_category_or_title_rejected(self):
         from ccf import discover
         self.assertFalse(discover.is_gta6_gameplay("NEW RAINBOW 6 SIEGE SEASON DAY 3", "gta6", category_gta6=True))

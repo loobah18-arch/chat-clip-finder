@@ -104,5 +104,17 @@
     "layout": "stack",
     "timestamp": "2026-12-14T18:38:53Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "BBtyADOlsc4",
+    "title": "@Gingy: Cracking the Container for a Supercar in GTA 6 💀",
+    "url": "https://youtube.com/shorts/BBtyADOlsc4",
+    "source_url": "https://www.twitch.tv/videos/2958167730",
+    "video_path": "clips/01_streamer_fallback/fallback_01_tw_2958167730/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "timestamp": "2026-12-14T20:02:17Z",
+    "status": "uploaded"
   }
 ]

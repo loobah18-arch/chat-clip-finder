@@ -153,6 +153,13 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertEqual(classify("well done", "gta6")[0], 0)      # 'l' inside words is not an L
         self.assertEqual(classify("WASTED", "gta6")[1], "game")
         self.assertLess(classify("W", "gta6")[0], classify("KEKW", "gta6")[0])  # single letters weigh less
+        # "other" games still score game words, so spikes are not random chatter
+        self.assertEqual(classify("ace clutch", "valorant")[1], "game")
+        self.assertEqual(classify("los santos", "gta5")[1], "game")
+        self.assertEqual(classify("nice shirt", "valorant")[0], 0)
+        from ccf.titles import _game_label
+        self.assertEqual(_game_label("cyberpunk2077"), "Cyberpunk 2077")
+        self.assertEqual(_game_label("valorant"), "Valorant")
 
     def test_youtube_live_chat_loader(self):
         from ccf.chat import load_chat

@@ -185,7 +185,12 @@ def stream_clip_command(c: Dict[str, Any], sub: Path, game: str, top: int, whisp
            "--game", ("gta6" if game == "gta6" else c.get("game") or "none"), "--top", str(top),
            "--out", str(sub), "--credit", c["channel"] or "", "--layout", "stack",
            "--chat-delay", "4.0", "--before", "34", "--after", "18",
-           "--whisper-model", whisper_model, "--emotes"]  # only real reactions count as spikes
+           "--whisper-model", whisper_model]
+    # GTA 6 keeps the original chat-spike recipe that made the good clips.
+    # Other games score only real reactions so random chatter cannot become
+    # a spike (that is how the chess/OBS Short was chosen).
+    if game != "gta6":
+        cmd.append("--emotes")
     cmd += ["--require-cam"] if require_cam else ["--no-require-cam"]
     if cookies:
         cmd += ["--cookies", str(cookies)]

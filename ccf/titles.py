@@ -483,6 +483,23 @@ def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
     return None
 
 
+def _game_label(game: str) -> str:
+    """Readable game name for a non-GTA title instead of the word 'Stream'."""
+    key = str(game or "").strip().lower()
+    if key in ("gta6", "gta"):
+        return "GTA 6"
+    if not key or key in ("none", "other"):
+        return "Stream"
+    try:
+        from ccf import viceprint
+        profile = viceprint._GAME_BY_KEY.get(key)
+        if profile:
+            return profile["label"]
+    except Exception:
+        pass
+    return " ".join(w.capitalize() for w in re.split(r"[^a-z0-9]+", key) if w) or "Stream"
+
+
 def ground_to_clip(meta, words=None, chat_messages=None, source_title="", streamer="", game="gta6", kind=None, rank=1):
     """Ground an existing clip metadata dict to the actual Whisper transcript, chat, and stream title."""
     updated = dict(meta)
@@ -526,7 +543,7 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
             else:
                 ig["text"] = rnd.choice(theme["ig_comments"]).format(who=who_label)
         elif quote:
-            game_tag = "GTA 6" if game in ("gta6", "gta") else "Stream"
+            game_tag = "GTA 6" if game in ("gta6", "gta") else _game_label(game)
             prefix = f"@{clean_handle} " if clean_handle else ""
             updated["title"] = f"\"{quote}\" — {prefix}in {game_tag}{emoji}"[:90]
             chat_quote = _pick_chat_comment(chat_samples)

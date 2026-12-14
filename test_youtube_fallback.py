@@ -140,7 +140,14 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--layout") + 1], "stack")
         self.assertNotIn("viceprint", cmd)
         self.assertIn("--tdl", cmd)
-        self.assertIn("--emotes", cmd)  # spikes must be real reactions, not any chatter
+        self.assertNotIn("--emotes", cmd)  # GTA 6 keeps the original spike recipe
+        other = auto_clips.stream_clip_command(
+            {"id": "tw:2", "url": "https://twitch.tv/videos/2", "channel": "Shroud",
+             "platform": "twitch", "game": "cyberpunk2077"},
+            Path("clips/02"), "other", 1, "small", None, None, "TwitchDownloaderCLI",
+        )
+        self.assertIn("--emotes", other)  # other games: only real reactions count
+        self.assertEqual(other[other.index("--game") + 1], "cyberpunk2077")
 
 
 if __name__ == "__main__":

@@ -28,7 +28,31 @@ GTA6 = {"wasted", "busted", "5 star", "five star", "5 stars", "wanted", "cops", 
         "gta 6", "rockstar", "npc", "crash", "explosion", "boom", "bonnie and clyde", "getaway",
         "car chase", "swat", "tank", "helicopter", "jetski", "alligator", "gator", "florida man"}
 
-GAME_LEXICONS = {"gta6": GTA6, "gta": GTA6, "none": set()}
+GAME_LEXICONS = {"gta6": GTA6, "gta": GTA6, "none": set(), "other": set()}
+# Game-specific chat words for the "other games" half of the daily mix.
+# Without these, a clip used random chatter as its spike (the chess/OBS Short).
+OTHER_GAME_LEXICONS = {
+    "gta5": {"gta 5", "gta v", "gta5", "los santos"},
+    "rdr2": {"rdr 2", "rdr2", "red dead", "arthur", "dutch"},
+    "cyberpunk2077": {"cyberpunk", "night city", "arasaka", "2077"},
+    "eldenring": {"elden ring", "elden", "malenia", "radahn", "tarnished"},
+    "skyrim": {"skyrim", "dragonborn", "whiterun", "skyrim"},
+    "spiderman": {"spider man", "spider-man", "miles", "peter"},
+    "valorant": {"valorant", "ace", "clutch", "vandal"},
+    "minecraft": {"minecraft", "creeper", "diamond", "nether"},
+    "fortnite": {"fortnite", "victory royale", "builds"},
+}
+
+
+def game_terms(game: str) -> set:
+    """Reaction words for this game; GTA 6 keeps its full lexicon."""
+    key = str(game or "").strip().lower()
+    if key in GAME_LEXICONS:
+        return GAME_LEXICONS[key]
+    if key in OTHER_GAME_LEXICONS:
+        return OTHER_GAME_LEXICONS[key]
+    # Unknown named game: at least match the game's own name in chat.
+    return {w for w in re.split(r"[^a-z0-9]+", key) if len(w) >= 4 and not w.isdigit()}
 
 # ---------------------------------------------------------------- donation / bot filters
 # Ignore off-screen sub trains, bit cheers, donation alerts, and automated bot spam.
@@ -69,7 +93,7 @@ def classify(body, game="none"):
         n = len(_token_re(words).findall(text)) + sum(text.count(e) for e in emoji)
         if n:
             scores[kind] += min(n, 4)
-    gw = GAME_LEXICONS.get(game, set())
+    gw = game_terms(game)
     if gw:
         g = len(_token_re(gw).findall(text))
         if g:

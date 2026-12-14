@@ -141,7 +141,10 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.proceed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    # The 24h floor can leave this job waiting ~3h30m (render + slot wait +
+    # inline spacing wait). 240m left too little headroom on a slow render;
+    # 360m is GitHub-hosted runners' hard maximum.
+    timeout-minutes: 360
     permissions:
       contents: write   # saves state/processed.json, upload_history.json, candle_gate_state.json
     env:

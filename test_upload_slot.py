@@ -475,7 +475,9 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.assertNotIn("gh workflow run", self.text)
         self.assertNotIn("handoff", self.text)
         self.assertLessEqual(self.wf["jobs"]["preflight"]["timeout-minutes"], 15)
-        self.assertLessEqual(self.wf["jobs"]["auto-clip"]["timeout-minutes"], 360)
+        # A 24h-floor slot run waits ~3h30m; keep the 6h GitHub maximum so a
+        # slower render is not killed before it publishes.
+        self.assertEqual(self.wf["jobs"]["auto-clip"]["timeout-minutes"], 360)
 
     def test_runs_serialized(self):
         self.assertEqual(self.wf["concurrency"]["group"], "auto-clip")

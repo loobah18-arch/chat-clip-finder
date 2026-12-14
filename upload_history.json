@@ -68,5 +68,29 @@
     "layout": "stack",
     "timestamp": "2026-12-06T18:00:04Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "RGoMj2wOSzk",
+    "title": "When Vice City Humbles the Plan 💀",
+    "url": "https://youtube.com/shorts/RGoMj2wOSzk",
+    "source_url": "https://www.twitch.tv/videos/2954915706",
+    "video_path": "clips/01_tw_2954915706/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "timestamp": "2026-12-11T16:20:47Z",
+    "status": "uploaded"
+  },
+  {
+    "video_id": "c78N7Oh0u9c",
+    "title": "@KaiCenat: When GTA 6 Physics Take Over 😳",
+    "url": "https://youtube.com/shorts/c78N7Oh0u9c",
+    "source_url": "https://www.twitch.tv/videos/2954743322",
+    "video_path": "clips/01_tw_2954743322/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "timestamp": "2026-12-13T05:46:14Z",
+    "status": "uploaded"
   }
 ]

@@ -100,9 +100,15 @@ jobs:
         # a queued run checks out the sha it was triggered on; read the newest history so
         # an upload made earlier today by another run is seen (same-day dedupe, spacing)
         run: |
-          git fetch -q --depth=1 origin "${{ github.ref_name }}" \
-            && git checkout FETCH_HEAD -- upload_history.json upload_time_tuner.json candle_gate_state.json \
-            || echo "⚠️ could not refresh state from origin; using the checkout copy"
+          # per-file checkout: one missing file (e.g. upload_time_tuner.json
+          # before its first save) must not abort refreshing the others
+          if git fetch -q --depth=1 origin "${{ github.ref_name }}"; then
+            for f in upload_history.json upload_time_tuner.json candle_gate_state.json; do
+              git checkout FETCH_HEAD -- "$f" 2>/dev/null || true
+            done
+          else
+            echo "⚠️ could not refresh state from origin; using the checkout copy"
+          fi
 
       - name: Inside today's 1 PM ET pre-slot window?
         id: clock
@@ -409,7 +415,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/processed.json upload_history.json upload_time_tuner.json candle_gate_state.json 2>/dev/null || true
+          # per-file add: one missing file must not abort staging the rest
+          # (a single git add with a missing pathspec stages NOTHING)
+          for f in state/processed.json upload_history.json upload_time_tuner.json candle_gate_state.json; do
+            git add "$f" 2>/dev/null || true
+          done
           if git diff --cached --quiet; then echo "No state changes"; exit 0; fi
           git commit -q -m "🤖 auto-clip state [skip ci]"
           git checkout -- . 2>/dev/null || true

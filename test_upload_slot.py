@@ -475,6 +475,15 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.assertEqual(self.wf["concurrency"]["group"], "auto-clip")
         self.assertIs(self.wf["concurrency"]["cancel-in-progress"], False)
 
+    def test_state_files_staged_individually(self):
+        # Regression (Dec 11/13 uploads lost from history): a single
+        # `git add <many files>` stages NOTHING when one pathspec is missing
+        # (upload_time_tuner.json before its first save). Stage per file.
+        self.assertNotIn("git add state/processed.json upload_history.json upload_time_tuner.json", self.text)
+        self.assertNotIn("git checkout FETCH_HEAD -- upload_history.json upload_time_tuner.json", self.text)
+        self.assertIn('git add "$f"', self.text)
+        self.assertIn('git checkout FETCH_HEAD -- "$f"', self.text)
+
 
 if __name__ == "__main__":
     unittest.main()

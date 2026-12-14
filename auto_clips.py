@@ -596,6 +596,14 @@ def main(argv=None):
     stream_seen = _seen_success_ids(state)
     picks, ranked = discover.discover(a.game, a.count, a.min_minutes, a.min_views, stream_seen,
                                       cookies, proxy, a.streamers)
+    if not picks and str(a.game).lower() == "other":
+        # An "other" turn with no verified-game VOD from the saved streamers
+        # must not cost the day: fall back to verified GTA 6 streams.
+        print("   ⚠️ No verified other-game VOD today; falling back to GTA 6 streams.", flush=True)
+        a.game = "gta6"
+        picks, ranked = discover.discover(a.game, a.count, a.min_minutes, a.min_views, stream_seen,
+                                          cookies, proxy, a.streamers)
+    fallback_game = a.game
     print(f"\n{len(ranked)} new candidates passed the filters. Top 10:")
     for i, c in enumerate(ranked[:10], 1):
         mins = int(c["duration"] // 60) if c["duration"] else "?"

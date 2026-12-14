@@ -315,7 +315,8 @@ class TestNoDoubleUploadCronAndDispatch(unittest.TestCase):
             with patch.object(yu, "HISTORY_FILE", history), patch.object(sys, "argv", argv), \
                  patch.object(yu, "wait_until_slot", return_value=True), \
                  patch.object(yu, "check_candle_gate", return_value=(True, "ok")), \
-                 patch.object(yu, "upload_short", side_effect=lambda *a, **k: calls.append(a) or upload_ids[0]):
+                 patch.object(yu, "upload_short", side_effect=lambda *a, **k: calls.append(a) or upload_ids[0]), \
+                 patch("upload_catalogue.record_upload"):
                 with self.assertRaises(SystemExit) as cm:
                     yu.main()
         return cm.exception.code, calls
@@ -377,7 +378,8 @@ class TestNoDoubleUploadCronAndDispatch(unittest.TestCase):
             with patch.object(yu, "HISTORY_FILE", hist), \
                  patch.object(sys, "argv", ["youtube_uploader.py", "--posts", str(posts), "--max", "1"]), \
                  patch.object(yu, "check_candle_gate", return_value=(True, "ok")), \
-                 patch.object(yu, "upload_short", return_value="vid2") as up:
+                 patch.object(yu, "upload_short", return_value="vid2") as up, \
+                 patch("upload_catalogue.record_upload"):
                 with self.assertRaises(SystemExit) as cm:
                     yu.main()
             self.assertEqual(cm.exception.code, 0)
@@ -401,7 +403,8 @@ class TestUploaderSlotWiring(unittest.TestCase):
             with patch.object(sys, "argv", ["youtube_uploader.py", "--posts", str(posts), "--max", "1"] + argv), \
                  patch.object(yu, "wait_until_slot", side_effect=lambda: order.append("slot") or True), \
                  patch.object(yu, "check_candle_gate", side_effect=lambda *a, **k: order.append("gate") or (True, "ok")), \
-                 patch.object(yu, "upload_short", side_effect=lambda *a, **k: order.append("upload") or "vid1"):
+                 patch.object(yu, "upload_short", side_effect=lambda *a, **k: order.append("upload") or "vid1"), \
+                 patch("upload_catalogue.record_upload"):
                 with self.assertRaises(SystemExit) as cm:
                     yu.main()
         return order, cm.exception.code
@@ -437,13 +440,14 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.wf = yaml.safe_load(self.text)
         self.on = self.wf.get("on", self.wf.get(True))
 
-    def test_crons_are_frequent_quick_checks(self):
+    def test_crons_are_frequent_all_day_checks(self):
         crons = [c["cron"] for c in self.on["schedule"]]
-        expected = [f"{','.join(str(m) for m in CHECK_MINUTES)} {h} * * *" for h in CHECK_HOURS]
-        self.assertEqual(crons, expected)
-        self.assertTrue(all(int(c.split()[0].split(",")[0]) != 0 for c in crons))
+        self.assertEqual(crons, [f"{','.join(str(m) for m in CHECK_MINUTES)} * * * *"])
         self.assertNotIn("upload_slot.py cron", self.text)
-        self.assertIn("python3 upload_slot.py clock --history upload_history.json", self.text)
+        self.assertIn("python3 upload_catalogue.py due --catalogue upload_catalogue.json", self.text)
+        self.assertNotIn("python3 upload_slot.py clock", self.text)
+        # No job waits for a fixed slot any more.
+        self.assertNotIn("--wait-for-slot", self.text)
 
     def test_slot_run_input(self):
         inp = self.on["workflow_dispatch"]["inputs"]["slot_run"]
@@ -451,18 +455,14 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.assertIs(inp["default"], False)
         self.assertLessEqual(len(self.on["workflow_dispatch"]["inputs"]), 25)
 
-    def test_slot_run_wired_like_schedule(self):
+    def test_due_guard_is_wired_before_publish(self):
         steps = {s.get("id") or s.get("name"): s for s in self.wf["jobs"]["preflight"]["steps"]}
-        self.assertIn("inputs.slot_run", steps["clock"]["run"])
-        self.assertIn("!inputs.slot_run", steps["gate"]["env"]["PREFLIGHT_BYPASS"])
+        self.assertIn("upload_catalogue.py due", steps["due"]["run"])
+        self.assertIn("steps.due.outputs.ok", steps["gate"]["run"])
         env = self.wf["jobs"]["auto-clip"]["env"]
-        self.assertIn("inputs.slot_run", env["SLOT_RUN"])
         self.assertIn("vars.AUTO_UPLOAD", env["DO_UPLOAD"])
-        self.assertIn("inputs.slot_run", env["DO_UPLOAD"])
-        self.assertIn('[ "$SLOT_RUN" = "true" ]', self.text)
-        self.assertIn("--wait-for-slot", self.text)
-        self.assertIn("--also-history", self.text)
         self.assertIn("--max 1", self.text)
+        self.assertIn("upload_catalogue.json", self.text)
 
     def test_no_long_sleeping_job(self):
         # The fix applied to the other channels: quick check-ups instead of a

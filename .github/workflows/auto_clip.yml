@@ -1,28 +1,18 @@
 name: Auto-Clip Top Game Streams
 
-# One upload a day at 1:00 PM US Eastern (New York) +/-20 min, DST-safe.
-# GitHub drops and delays scheduled runs (worst at the top of the hour), so this
-# workflow runs frequent quick check-ups (every 10 min, 14:07-18:57 UTC). Each
-# check is cheap: the clock guard (upload_slot.py clock) accepts any slot-bound
-# run (schedule, slot_run dispatch, from_timer) that starts inside today's
-# pre-slot window, 1 PM ET - 3h .. 1:20 PM ET (+5 min grace):
-#   EST (winter): 10:00 AM .. 1:25 PM ET   EDT (summer): 11:00 AM .. 2:25 PM ET
-# Before the window (or while the spacing gate holds) a check exits in seconds
-# and the next cron check tries again -- no long-sleeping job. That matters for
-# the external backup dispatcher: it skips a repo whose workflow has a run
-# "in progress", so a sleeping run used to make it skip the whole day (the
-# Dec 8 miss). A run on an ET day that already has an upload is skipped, so the
-# extra triggers never upload twice. The render runs inside the window and the
-# uploader then waits for 1:00 PM ET (--wait-for-slot) before the Candle Gate
-# and the upload.
-# "Run workflow" runs it any time; tick slot_run to run it exactly like a scheduled run.
+# One proper Short per upload cycle. The due time lives in upload_catalogue.json:
+# while the best-time finder is scanning, each upload is 24h30m after the real
+# publish time of the previous one (a 30-minute step). Once the finder locks a
+# New York time, uploads are due at that time instead. GitHub runs cheap checks
+# every 10 minutes all day; a check exits in seconds until the catalogue says
+# the upload is due. No fixed window, no job that sleeps for hours.
+# "Run workflow" runs it any time.
 on:
+  # Cheap checks all day: a run only starts work when upload_catalogue.json
+  # says the next upload is due (actual publish time + 24h30m, or the locked
+  # best-time slot). No fixed window, no job that sleeps for hours.
   schedule:
-    - cron: '7,17,27,37,47,57 14 * * *'
-    - cron: '7,17,27,37,47,57 15 * * *'
-    - cron: '7,17,27,37,47,57 16 * * *'
-    - cron: '7,17,27,37,47,57 17 * * *'
-    - cron: '7,17,27,37,47,57 18 * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -78,7 +68,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: 🕐 1 PM ET slot guard + 🕯️ 24h spacing pre-flight (Layer 0)
+    name: 📅 next-upload-due guard + 🕯️ safety layers (Layer 0)
     runs-on: ubuntu-latest
     # Quick check-up: exits in seconds when it is not time yet; GitHub's frequent
     # crons retry. No job sleeps for hours -- a sleeping run used to make the
@@ -87,7 +77,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
-      state: ${{ steps.clock.outputs.state }}
+      state: ${{ steps.due.outputs.state }}
     steps:
       - uses: actions/checkout@v4
 
@@ -103,28 +93,28 @@ jobs:
           # per-file checkout: one missing file (e.g. upload_time_tuner.json
           # before its first save) must not abort refreshing the others
           if git fetch -q --depth=1 origin "${{ github.ref_name }}"; then
-            for f in upload_history.json upload_time_tuner.json candle_gate_state.json; do
+            for f in upload_history.json upload_time_tuner.json upload_catalogue.json candle_gate_state.json; do
               git checkout FETCH_HEAD -- "$f" 2>/dev/null || true
             done
           else
             echo "⚠️ could not refresh state from origin; using the checkout copy"
           fi
 
-      - name: Inside today's 1 PM ET pre-slot window?
-        id: clock
+      - name: Is the next upload due?
+        id: due
         run: |
-          # schedule, slot_run and from_timer runs are slot-bound; other manual runs go straight through
-          if [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.slot_run }}" != "true" ] && [ "${{ inputs.from_timer }}" != "true" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          echo "Trigger: ${{ github.event_name }} '${{ github.event.schedule }}' slot_run=${{ inputs.slot_run }} from_timer=${{ inputs.from_timer }}"
-          python3 upload_slot.py clock --history upload_history.json
+          # Manual runs always proceed; scheduled checks only proceed when
+          # the catalogue says the 24h30m (or locked-slot) due time arrived.
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"; echo "state=manual" >> "$GITHUB_OUTPUT"; exit 0; fi
+          python3 upload_catalogue.py due --catalogue upload_catalogue.json
 
       - name: Install lightweight gate dependencies
         # only when this check will actually evaluate the gate; early checks stay seconds-long
-        if: steps.clock.outputs.ok == 'true'
+        if: steps.due.outputs.ok == 'true'
         run: python3 -m pip install --quiet requests google-api-python-client google-auth
 
-      - name: 24-hour upload spacing floor & live Layer 1/2 check (Zero-Sleep)
+      - name: Live Layer 1/2 safety check (Zero-Sleep)
         id: gate
         env:
           # manual "Run workflow" clicks always proceed; scheduled runs (and slot_run / legacy timer) check all safety layers
@@ -134,7 +124,7 @@ jobs:
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
         run: |
-          if [ "${{ steps.clock.outputs.ok }}" != "true" ]; then echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "${{ steps.due.outputs.ok }}" != "true" ]; then echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           python3 preflight_gate.py
 
   auto-clip:
@@ -400,17 +390,9 @@ jobs:
           EXTRA=()
           [ "$FORCE_UPLOAD" = "true" ] && EXTRA+=(--force)
           RC=0
-          # scheduled, slot_run and legacy timer runs wait for 1:00 PM ET; the gate is checked after the wait
-          if [ "$SLOT_RUN" = "true" ] || [ "${{ inputs.from_timer }}" = "true" ]; then
-            EXTRA+=(--wait-for-slot)
-            # same-day dedupe also reads the branch tip's history (this checkout may predate another run's upload)
-            TIP="$RUNNER_TEMP/branch_upload_history.json"
-            if git fetch -q origin "${{ github.ref_name }}" && git show FETCH_HEAD:upload_history.json > "$TIP" 2>/dev/null; then
-              EXTRA+=(--also-history "$TIP")
-            else echo "⚠️ could not read the branch tip's upload history; using the checkout copy"; fi
-          fi
+          # Due time already passed: publish now. No slot wait, no long sleep.
           python3 youtube_uploader.py --posts clips/posts.json --max 1 --privacy "$PRIVACY" "${EXTRA[@]}" || RC=$?
-          if [ "$RC" -eq 2 ]; then echo "⏸️ Upload deferred by the Candle Gate or the 1 PM ET slot guard."
+          if [ "$RC" -eq 2 ]; then echo "⏸️ Upload deferred by the Candle Gate."
           elif [ "$RC" -ne 0 ]; then exit $RC; fi
 
       - name: Save state (clipped videos, upload history, candle gate)
@@ -420,7 +402,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # per-file add: one missing file must not abort staging the rest
           # (a single git add with a missing pathspec stages NOTHING)
-          for f in state/processed.json upload_history.json upload_time_tuner.json candle_gate_state.json; do
+          for f in state/processed.json upload_history.json upload_time_tuner.json upload_catalogue.json candle_gate_state.json; do
             git add "$f" 2>/dev/null || true
           done
           if git diff --cached --quiet; then echo "No state changes"; exit 0; fi

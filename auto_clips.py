@@ -239,10 +239,7 @@ def _streamer_candidates_for_fallback(seen_ids: set, streamers_file: str = "stre
         # Carry a verifiable game key into the clip command so footage is
         # checked for known games instead of silently skipping verification.
         if str(game).lower() != "gta6":
-            from ccf import viceprint
-            prof = viceprint.detect_game(f"{c.get('title','')} {c.get('category','')}")
-            if prof:
-                c["game"] = prof["key"]
+            c["game"] = discover.other_game_key(f"{c.get('title','')} {c.get('category','')}")
         found.append(c)
         seen.add(c["id"])
         if len(found) >= limit:

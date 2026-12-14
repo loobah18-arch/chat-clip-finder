@@ -175,14 +175,9 @@ def main() -> int:
             yt_client = youtube_client()
         except Exception as exc:
             print(f"⚠️ Skipping live Layer 1/2 check ({exc}); evaluating Layer 0 history only.", flush=True)
-        slot_at = None
+        # The due-time catalogue decides when to publish; no slot projection.
         try:
-            from upload_slot import slot_for
-            slot_at = slot_for()
-        except Exception:
-            pass
-        try:
-            result = decide(youtube_client=yt_client, max_inline_wait_hours=max_inline, slot_at=slot_at)
+            result = decide(youtube_client=yt_client, max_inline_wait_hours=max_inline)
         except Exception as exc:  # belt-and-braces fail-open
             result = {"proceed": True, "sleep_seconds": 0, "elapsed_hours": None,
                       "last_video_id": None, "remaining_seconds": 0, "due_at": "", "next_cron": "0 * * * *",

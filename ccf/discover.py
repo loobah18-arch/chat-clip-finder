@@ -12,6 +12,7 @@ import re
 import subprocess
 import urllib.parse
 import urllib.request
+from typing import Optional
 
 GTA6_RE = re.compile(r"\b(gta\s?(6|vi)|gta6|grand\s+theft\s+auto\s+(6|vi))\b", re.I)
 OTHER_GTA_RE = re.compile(r"\b(gta\s?(5|v|iv|4|3|iii|online|rp|sa)|gta5|gtav|grand\s+theft\s+auto\s+(5|v|iv)|"
@@ -134,11 +135,29 @@ NON_GAME_CATEGORIES = {
 }
 # "Other games" must be a real video game the saved streamers actually play,
 # not just "anything that is not GTA 6" (a chess OBS stream used to pass).
+# Only games the footage checker can verify (ccf/gamecheck.py profiles).
 OTHER_GAME_TITLE_RE = re.compile(
-    r"\b(gta\s?5|gta\s?v|grand\s+theft\s+auto\s?(?:5|v|online)|red\s+dead(?:\s+redemption)?(?:\s*2)?|"
-    r"rdr\s?2|cyberpunk(?:\s*2077)?|elden\s+ring|skyrim|elder\s+scrolls|spider[-\s]?man|"
-    r"minecraft|fortnite|valorant|call\s+of\s+duty|warzone|apex\s+legends|"
-    r"league\s+of\s+legends|counter[-\s]?strike|cs2|csgo|rainbow\s*(?:6|six)|siege)\b", re.I)
+    r"\b(gta\s?5|gta\s?v|grand\s+theft\s+auto\s?(?:5|v)|los\s+santos|"
+    r"red\s+dead(?:\s+redemption)?(?:\s*2)?|rdr\s?2|arthur\s+morgan|"
+    r"cyberpunk(?:\s*2077)?|night\s+city|elden\s+ring|skyrim|elder\s+scrolls|"
+    r"spider[-\s]?man)\b", re.I)
+OTHER_GAME_KEYS = (
+    ("gta5", re.compile(r"gta\s?(?:5|v)|grand\s+theft\s+auto\s+(?:5|v)|los\s+santos", re.I)),
+    ("rdr2", re.compile(r"red\s+dead|rdr\s?2|arthur\s+morgan", re.I)),
+    ("cyberpunk2077", re.compile(r"cyberpunk|night\s+city", re.I)),
+    ("eldenring", re.compile(r"elden\s+ring", re.I)),
+    ("skyrim", re.compile(r"skyrim|elder\s+scrolls", re.I)),
+    ("spiderman", re.compile(r"spider[-\s]?man", re.I)),
+)
+
+
+def other_game_key(text: str) -> Optional[str]:
+    """Verified game key named in the title/category, else None."""
+    t = str(text or "")
+    for key, pattern in OTHER_GAME_KEYS:
+        if pattern.search(t):
+            return key
+    return None
 
 
 def is_non_game_category(name):
@@ -374,6 +393,8 @@ def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cook
         c["score"] = (2.0 if c.get("followed") else 0.0) \
             + (1.0 if (is_twitch_vod or is_yt_video) else 0.0) \
             + (0.5 if c["gameplay_hint"] else 0.0) + min(c["views"], 5_000_000) / 5_000_000
+        if str(game).lower() in ("other", "non-gta6", "notgta6", "not_gta6"):
+            c["game"] = other_game_key(f"{c.get('title','')} {c.get('category','')}")
         best[c["id"]] = c
     if why:
         print("   skipped: " + ", ".join(f"{v} {k}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])), flush=True)

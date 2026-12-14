@@ -112,8 +112,9 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
             found = auto_clips._streamer_candidates_for_fallback(set(), game="other")
         self.assertEqual(found, [])
 
-    def test_other_gameplay_requires_a_real_game_name(self):
-        self.assertTrue(discover.is_other_game_gameplay("Valorant ranked grind with chat", "Valorant"))
+    def test_other_gameplay_requires_a_verified_game_name(self):
+        self.assertTrue(discover.is_other_game_gameplay("Cyberpunk 2077 hidden secrets", "Cyberpunk 2077"))
+        self.assertFalse(discover.is_other_game_gameplay("Valorant ranked grind", "Valorant"))
         self.assertFalse(discover.is_other_game_gameplay("just hanging out with chat", "Just Chatting"))
 
     def test_youtube_bot_block_stops_viceprint_without_substitute(self):

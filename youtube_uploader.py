@@ -71,7 +71,8 @@ def youtube_client():
 build_youtube_client = youtube_client
 
 
-def record_upload(video_id, title, video_path, privacy, source_url="", status="uploaded", mode="", layout=""):
+def record_upload(video_id, title, video_path, privacy, source_url="", status="uploaded", mode="", layout="",
+                  catalogue_path=None):
     try:
         records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
     except Exception:
@@ -85,6 +86,12 @@ def record_upload(video_id, title, video_path, privacy, source_url="", status="u
     _tmp = HISTORY_FILE.with_name(f"{HISTORY_FILE.name}.{os.getpid()}.tmp")
     _tmp.write_text(json.dumps(records[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(_tmp, HISTORY_FILE)
+    try:
+        import upload_catalogue
+        kw = {"path": catalogue_path} if catalogue_path is not None else {}
+        upload_catalogue.record_upload(video_id, title, published_at=None, **kw)
+    except Exception as e:
+        print(f"⚠️ upload catalogue not updated ({e})", flush=True)
 
 
 def run_timer(seconds, interval=600, sleep_fn=time.sleep):
@@ -98,26 +105,17 @@ def run_timer(seconds, interval=600, sleep_fn=time.sleep):
 
 
 def _record_best_time_sample(result):
-    """Give the passive best-time tuner one sample for the last video. The
-    tuner itself guards: once per video, and on-slot uploads only (a late
-    catch-up upload must not teach it the wrong time)."""
+    """Feed the last video's 24h views into the catalogue + finder."""
     try:
         snap = result.get("last_snapshot") or {}
         vid = snap.get("video_id")
-        if not vid or "total_views" not in snap:
+        views = snap.get("total_views")
+        if not vid or views is None:
             return
-        ts = ""
-        records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
-        for rec in reversed(records if isinstance(records, list) else []):
-            if isinstance(rec, dict) and rec.get("video_id") == vid:
-                ts = rec.get("timestamp", "")
-                break
-        if not ts:
-            return
-        from upload_time_tuner import record_observation
-        record_observation({"video_id": vid, "timestamp": ts, "view_count": snap.get("total_views")})
-    except Exception:
-        pass
+        import upload_catalogue
+        upload_catalogue.record_views(vid, views)
+    except Exception as e:
+        print(f"⚠️ best-time sample skipped ({e})", flush=True)
 
 
 def check_candle_gate(force=False, client=None, auto_timer=True, gate=None, sleep_fn=time.sleep):

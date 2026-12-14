@@ -46,7 +46,9 @@ class TestUploaderGate(unittest.TestCase):
         from preflight_gate import decide
         with tempfile.TemporaryDirectory() as d:
             yu.HISTORY_FILE = Path(d) / "upload_history.json"
-            yu.record_upload("abc123", "t", "clip.mp4", "public", mode="viceprint", layout="viceprint")
+            cat = Path(d) / "upload_catalogue.json"
+            yu.record_upload("abc123", "t", "clip.mp4", "public", mode="viceprint",
+                             layout="viceprint", catalogue_path=cat)
             saved = json.loads(yu.HISTORY_FILE.read_text())
             self.assertEqual(saved[0]["status"], "uploaded")
             self.assertEqual(saved[0]["mode"], "viceprint")
@@ -54,34 +56,26 @@ class TestUploaderGate(unittest.TestCase):
             res = decide(history_path=yu.HISTORY_FILE)
             self.assertFalse(res["proceed"])  # just uploaded -> next run is skipped
 
-    def test_candle_check_records_one_best_time_sample(self):
+    def test_candle_check_feeds_24h_views_to_catalogue(self):
         from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as d:
-            yu.HISTORY_FILE = Path(d) / "upload_history.json"
-            yu.HISTORY_FILE.write_text(json.dumps(
-                [{"video_id": "prev1", "status": "uploaded", "timestamp": "2026-12-04T18:00:00Z"}]))
-            gate = FakeGate([{"can_upload": True, "active_layer": "All Layers Cleared", "recommendation": "go"}])
-            # FakeGate returns no snapshot; give it one via a wrapper
-            orig = gate.evaluate_live_channel
-            def eval_with_snap(client):
-                r = orig(client)
-                r["last_snapshot"] = {"video_id": "prev1", "total_views": 5000}
-                return r
-            gate.evaluate_live_channel = eval_with_snap
-            with patch("upload_time_tuner.record_observation") as rec:
-                ok, _ = yu.check_candle_gate(client=object(), gate=gate, auto_timer=False)
-            self.assertTrue(ok)
-            rec.assert_called_once()
-            entry = rec.call_args.args[0]
-            self.assertEqual(entry["video_id"], "prev1")
-            self.assertEqual(entry["timestamp"], "2026-12-04T18:00:00Z")
-            self.assertEqual(entry["view_count"], 5000)
+        gate = FakeGate([{"can_upload": True, "active_layer": "All Layers Cleared", "recommendation": "go"}])
+        orig = gate.evaluate_live_channel
+        def eval_with_snap(client):
+            r = orig(client)
+            r["last_snapshot"] = {"video_id": "prev1", "total_views": 5000}
+            return r
+        gate.evaluate_live_channel = eval_with_snap
+        with patch("upload_catalogue.record_views") as rec:
+            ok, _ = yu.check_candle_gate(client=object(), gate=gate, auto_timer=False)
+        self.assertTrue(ok)
+        rec.assert_called_once_with("prev1", 5000)
 
     def test_local_layer0_enforced_when_youtube_api_unreachable(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             yu.HISTORY_FILE = Path(d) / "upload_history.json"
-            yu.record_upload("recent99", "t", "clip.mp4", "public", mode="stream", layout="stack")
+            yu.record_upload("recent99", "t", "clip.mp4", "public", mode="stream",
+                             layout="stack", catalogue_path=Path(d) / "upload_catalogue.json")
             with patch.object(yu, "youtube_client", side_effect=RuntimeError("token expired")):
                 ok, msg = yu.check_candle_gate(force=False, auto_timer=False)
                 self.assertFalse(ok)
@@ -89,19 +83,41 @@ class TestUploaderGate(unittest.TestCase):
 
 
 class TestBestTimeTunerGuards(unittest.TestCase):
-    def test_once_per_video_and_on_slot_only(self):
+    def _entry(self, vid, hour, minute, views):
+        # 2026-12-01 is a Tuesday (EST, UTC-5)
+        return {"video_id": vid, "timestamp": f"2026-12-01T{hour + 5:02d}:{minute:02d}:00Z",
+                "views_24h": views}
+
+    def test_marks_only_2k_and_locks_after_48_slots(self):
         import upload_time_tuner as tuner
         with tempfile.TemporaryDirectory() as d:
             state = Path(d) / "tuner.json"
-            on_slot = {"video_id": "v1", "timestamp": "2026-12-04T18:00:00Z", "view_count": 100}  # 1:00 PM EST
-            late = {"video_id": "v2", "timestamp": "2026-12-05T01:00:00Z", "view_count": 99999}  # 8:00 PM EST
-            tuner.record_observation(on_slot, path=state)
-            tuner.record_observation(on_slot, path=state)  # duplicate: ignored
-            tuner.record_observation(late, path=state)     # off-slot: ignored
+            weak = self._entry("weak", 3, 0, 1500)  # below 2k: not marked
+            strong = self._entry("strong", 13, 0, 9000)
+            tuner.record_observation(weak, path=state)
             saved = json.loads(state.read_text())
-            self.assertEqual(saved["slots"]["13:00"]["samples"], 1)
-            self.assertEqual(saved["recorded"], ["v1"])
-            self.assertEqual(tuner.recommended_slot(path=state), (13, 0))  # default undisturbed
+            self.assertEqual(saved["samples"], {})  # weak video not marked
+            self.assertEqual(saved["seen"], ["03:00"])
+            tuner.record_observation(strong, path=state)
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved["samples"]["13:00"]["samples"], 1)
+            self.assertIsNone(tuner.recommended_slot(path=state))  # not locked yet
+
+    def test_lock_then_underperformance_restarts_scan(self):
+        import upload_time_tuner as tuner
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "tuner.json"
+            tuner._reset(tuner._blank())
+            seeded = tuner._blank()
+            seeded["locked"] = True
+            seeded["recommended"] = "13:00"
+            seeded["recorded"] = []
+            state.write_text(json.dumps(seeded))
+            tuner.record_observation(self._entry("locked1", 13, 0, 1400), path=state)
+            saved = json.loads(state.read_text())
+            self.assertFalse(saved["locked"])
+            self.assertEqual(saved["samples"], {})
+            self.assertEqual(saved["seen"], [])
 
 
 if __name__ == "__main__":

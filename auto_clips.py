@@ -182,10 +182,10 @@ def stream_clip_command(c: Dict[str, Any], sub: Path, game: str, top: int, whisp
                         require_cam: bool = True, passthru=()) -> List[str]:
     """The streamer-clip command (facecam stack), shared by normal and fallback runs."""
     cmd = [sys.executable, "chat_clips.py", "--url", c["url"],
-           "--game", "gta6" if game == "gta6" else "none", "--top", str(top),
+           "--game", ("gta6" if game == "gta6" else c.get("game") or "none"), "--top", str(top),
            "--out", str(sub), "--credit", c["channel"] or "", "--layout", "stack",
            "--chat-delay", "4.0", "--before", "34", "--after", "18",
-           "--whisper-model", whisper_model]
+           "--whisper-model", whisper_model, "--emotes"]  # only real reactions count as spikes
     cmd += ["--require-cam"] if require_cam else ["--no-require-cam"]
     if cookies:
         cmd += ["--cookies", str(cookies)]
@@ -223,11 +223,21 @@ def _streamer_candidates_for_fallback(seen_ids: set, streamers_file: str = "stre
             continue
         if not discover.is_english_candidate(c.get("title", ""), c.get("language", "")):
             continue
+        if discover.is_non_game_category(c.get("category")):
+            continue
         if not discover.is_gta6_gameplay(c.get("title", ""), game,
-                                         category_gta6=bool(c.get("category_gta6"))):
+                                         category_gta6=bool(c.get("category_gta6")),
+                                         category=c.get("category", "")):
             continue
         if c.get("duration", 0) < 10 * 60:
             continue
+        # Carry a verifiable game key into the clip command so footage is
+        # checked for known games instead of silently skipping verification.
+        if str(game).lower() != "gta6":
+            from ccf import viceprint
+            prof = viceprint.detect_game(f"{c.get('title','')} {c.get('category','')}")
+            if prof:
+                c["game"] = prof["key"]
         found.append(c)
         seen.add(c["id"])
         if len(found) >= limit:

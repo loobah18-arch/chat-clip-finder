@@ -97,6 +97,25 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
             found = auto_clips._streamer_candidates_for_fallback(set())
         self.assertEqual([c["id"] for c in found], ["tw:1"])
 
+    def test_chess_stream_is_not_other_gameplay(self):
+        # The 14 Dec bad upload: "WITTY ALIEN vs GOTHAM CHESS" was clipped
+        # on an "other games" turn. It must be rejected — chess is not a game
+        # this clipper covers, and it produced an OBS-screen Short.
+        title = "[712/730] ♟️ WITTY ALIEN vs GOTHAM CHESS @ 3PM ET ♟️"
+        self.assertFalse(discover.is_other_game_gameplay(title, category="Chess"))
+        self.assertTrue(discover.is_non_game_category("Chess"))
+        vods = [{"id": "tw:bad", "url": "https://twitch.tv/videos/2957922346",
+                 "title": title, "channel": "Jynxzi", "duration": 4000,
+                 "platform": "twitch", "language": "en", "category": "Chess"}]
+        creds = {"TWITCH_CLIENT_ID": "id", "TWITCH_CLIENT_SECRET": "secret"}
+        with patch.dict(os.environ, creds), patch.object(discover, "twitch_top", return_value=vods):
+            found = auto_clips._streamer_candidates_for_fallback(set(), game="other")
+        self.assertEqual(found, [])
+
+    def test_other_gameplay_requires_a_real_game_name(self):
+        self.assertTrue(discover.is_other_game_gameplay("Valorant ranked grind with chat", "Valorant"))
+        self.assertFalse(discover.is_other_game_gameplay("just hanging out with chat", "Just Chatting"))
+
     def test_youtube_bot_block_stops_viceprint_without_substitute(self):
         cand = [{"id": "yt:1", "url": "https://youtube.com/watch?v=aaaaaaaaaaa",
                  "title": "GTA 6 secrets", "duration": 3600, "platform": "youtube"}]
@@ -121,6 +140,7 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--layout") + 1], "stack")
         self.assertNotIn("viceprint", cmd)
         self.assertIn("--tdl", cmd)
+        self.assertIn("--emotes", cmd)  # spikes must be real reactions, not any chatter
 
 
 if __name__ == "__main__":

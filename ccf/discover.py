@@ -125,21 +125,30 @@ def is_english_candidate(title, language=""):
 # whatever the title's keywords say (e.g. Kai Cenat watching every Marvel movie).
 NON_GAME_TITLE_RE = re.compile(
     r"\b(watching|watch\s*party|movies?\b|films?\b|just\s+chatting|karaoke|"
-    r"react(s|ing)?\s+to|talking\s+to\s+chat)\b", re.I)
+    r"react(s|ing)?\s+to|talking\s+to\s+chat|chess|checkers|poker|scrabble|"
+    r"board\s+games?|trivia|quiz(?:z)?)\b", re.I)
 NON_GAME_CATEGORIES = {
     "just chatting", "irl", "music", "movies & tv", "movies and tv",
     "special events", "react", "reaction", "karaoke", "talking",
+    "chess", "poker", "board games", "trivia",
 }
+# "Other games" must be a real video game the saved streamers actually play,
+# not just "anything that is not GTA 6" (a chess OBS stream used to pass).
+OTHER_GAME_TITLE_RE = re.compile(
+    r"\b(gta\s?5|gta\s?v|grand\s+theft\s+auto\s?(?:5|v|online)|red\s+dead(?:\s+redemption)?(?:\s*2)?|"
+    r"rdr\s?2|cyberpunk(?:\s*2077)?|elden\s+ring|skyrim|elder\s+scrolls|spider[-\s]?man|"
+    r"minecraft|fortnite|valorant|call\s+of\s+duty|warzone|apex\s+legends|"
+    r"league\s+of\s+legends|counter[-\s]?strike|cs2|csgo|rainbow\s*(?:6|six)|siege)\b", re.I)
 
 
 def is_non_game_category(name):
     return str(name or "").strip().lower() in NON_GAME_CATEGORIES
 
 
-def is_other_game_gameplay(title):
-    """Gameplay from a followed streamer that is NOT GTA 6."""
-    t = title or ""
-    if not is_english_candidate(t):
+def is_other_game_gameplay(title, category=""):
+    """Real video-game gameplay from a followed streamer that is NOT GTA 6."""
+    t = f"{title or ''} {category or ''}"
+    if not is_english_candidate(title or ""):
         return False
     if GTA6_RE.search(t):
         return False
@@ -147,12 +156,14 @@ def is_other_game_gameplay(title):
         return False
     if NOT_GAMEPLAY_RE.search(t):
         return False
-    return True
+    # A title like "[712/730] WITTY ALIEN vs GOTHAM CHESS" used to pass just
+    # because it was not GTA 6; require an actual game name.
+    return bool(OTHER_GAME_TITLE_RE.search(t))
 
 
-def is_gta6_gameplay(title, game="gta6", category_gta6=False):
+def is_gta6_gameplay(title, game="gta6", category_gta6=False, category=""):
     if str(game).lower() in ("other", "non-gta6", "notgta6", "not_gta6"):
-        return is_other_game_gameplay(title)
+        return is_other_game_gameplay(title, category)
     if game != "gta6":
         return is_game_gameplay(title, game)
     t = title or ""
@@ -346,7 +357,8 @@ def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cook
             skip("non-english"); continue
         if is_non_game_category(c.get("category")):
             skip("non-game category"); continue
-        if not is_gta6_gameplay(c["title"], game, category_gta6=bool(c.get("category_gta6"))):
+        if not is_gta6_gameplay(c["title"], game, category_gta6=bool(c.get("category_gta6")),
+                                category=c.get("category", "")):
             skip("not gameplay of this game"); continue
         # some regions/runners get no view count from search: the search is already sorted by views
         if c.get("views_known", True) and c["views"] < min_views and not c.get("followed"):

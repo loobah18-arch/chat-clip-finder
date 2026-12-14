@@ -148,7 +148,7 @@ class TestYearOfDailySlots(unittest.TestCase):
                             self.assertIn("already uploaded", dec["reason"], (d, start))
                         busy_until = start + timedelta(minutes=2)
                         continue
-                    if not decide(hist, start, max_inline_wait_hours=0.0)["proceed"]:
+                    if not decide(hist, start, max_inline_wait_hours=0.0, slot_at=us.slot_for(start))["proceed"]:
                         # Spacing floor still holds: exit in seconds, next check retries.
                         busy_until = start + timedelta(minutes=2)
                         continue
@@ -157,6 +157,12 @@ class TestYearOfDailySlots(unittest.TestCase):
                     clock = FakeClock(start + render)
                     res = us.wait_for_slot(now_fn=clock, sleep_fn=clock.sleep, log=lambda *_: None)
                     self.assertTrue(res["ok"])
+                    # uploader waits inline until the strict 24h spacing due
+                    # time when that falls after the slot (check_candle_gate)
+                    if last_upload is not None:
+                        due = last_upload + timedelta(hours=MIN_UPLOAD_SPACING_HOURS)
+                        if clock.now < due:
+                            clock.sleep((due - clock.now).total_seconds())
                     local = clock.now.astimezone(us.SLOT_TZ)
                     self.assertEqual(local.date(), d, (d, start))
                     if last_upload is not None:
@@ -173,11 +179,11 @@ class TestYearOfDailySlots(unittest.TestCase):
         self.assertEqual(len(uploads), 730)
 
     def test_floor_survives_the_spring_forward_gap(self):
-        # Spring forward: the window opens 3h before the 1 PM EDT slot (14:00 UTC),
-        # only ~19h40m after a previous upload 20 min late at 18:20 UTC. The floor
-        # holds the first couple of checks, then a later quick check starts normally.
-        self.assertLessEqual(MIN_UPLOAD_SPACING_HOURS, 21.0)
-        # but still blocks a second upload the same day
+        # Strict 24h floor: on spring-forward day the slot is only 23h after the
+        # previous slot upload, so that day's upload happens once 24h clears
+        # (slot+1h, inside the catch-up window) instead of at the slot.
+        self.assertEqual(MIN_UPLOAD_SPACING_HOURS, 24.0)
+        # and it still blocks a second upload the same day
         self.assertGreater(MIN_UPLOAD_SPACING_HOURS, 12.0)
 
 

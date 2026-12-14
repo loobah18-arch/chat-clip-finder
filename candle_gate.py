@@ -39,10 +39,11 @@ NEAR_THRESHOLD_VIEWS = int(EARLY_VIEWS_THRESHOLD * NEAR_THRESHOLD_PERCENT)
 TIMER_DELAY_SECONDS = 3600     # 1 hour recheck timer
 
 # Layer 0 Constants: Minimum Upload Spacing Guard
-# 20h floor (was 24h): uploads land at a fixed 1:00 PM America/New_York slot +/-20 min,
-# so consecutive uploads are ~23-25h apart (23h/25h across DST changes, minus jitter).
-# A 24h floor would block that slot every other day; 20h still stops a second same-day upload.
-MIN_UPLOAD_SPACING_HOURS = 20.0
+# Strict 24h floor (owner decision): never two uploads within 24h. Rendering
+# may start before the floor clears when it will clear by slot time
+# (preflight projection); the upload itself is always gated on the real 24h.
+MIN_UPLOAD_SPACING_HOURS = 24.0
+INLINE_SPACING_WAIT_HOURS = 2.0  # at upload, wait inline at most this long for the 24h floor
 
 
 class CandleGate:
@@ -60,7 +61,7 @@ class CandleGate:
         """
         Layer 0 - Upload Spacing Gate:
         Ensures the next upload is only triggered after at least min_spacing_hours
-        (default MIN_UPLOAD_SPACING_HOURS = 20h) have elapsed since the active video was uploaded.
+        (default MIN_UPLOAD_SPACING_HOURS = 24h) have elapsed since the active video was uploaded.
         If within max_inline_wait_hours (<= 30 min) of that mark, triggers an inline sleep
         to protect against runner jitter and avoid an unnecessary 12-hour skip.
         """
@@ -386,7 +387,8 @@ class CandleGate:
             history_candles = history_candles[-48:]
 
             # Layer 0: Minimum Upload Spacing Guard (MIN_UPLOAD_SPACING_HOURS floor)
-            spacing_eval = self.evaluate_upload_spacing(elapsed_hours)
+            spacing_eval = self.evaluate_upload_spacing(
+                elapsed_hours, max_inline_wait_hours=INLINE_SPACING_WAIT_HOURS)
 
             # Layer 1: Early Momentum Gate (>= 2,000 views within 12 hours)
             layer1_eval = self.evaluate_early_momentum(total_views, elapsed_hours)

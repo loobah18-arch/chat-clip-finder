@@ -16,7 +16,7 @@ run on an ET day that already has an upload is skipped (no double upload when cr
 dispatch both land). GitHub often starts checks many hours late, so a run that
 starts up to 12h after a slot that has no upload yet still runs as a same-day
 catch-up (including after ET midnight, for yesterday's slot) instead of
-skipping the day; the 20h spacing gate and same-day dedupe still apply, and
+skipping the day; the 24h spacing gate and same-day dedupe still apply, and
 the best-time tuner only learns from on-slot uploads. The pipeline (download + render) runs inside the window
 and the uploader waits for the slot (--wait-for-slot, at most 3h) before the
 Candle Gate and the upload, so spacing, Layer 1/2, history and dedupe are all

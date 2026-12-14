@@ -4,8 +4,9 @@ YouTube Shorts Auto-Uploader for Chat Clip Finder.
 Uploads 9:16 vertical clips directly to YouTube channel via Data API v3.
 
 Algorithm protection (same Candle Gate as auto-clipper-shorts), checked before every upload:
-  Layer 0  spacing floor: never upload within 20 h of the last Short (inline wait if <= 30 min left);
-           20 h, not 24 h, so the fixed 1 PM ET daily slot (+/-20 min, 23-25 h on DST days) is never blocked
+  Layer 0  spacing floor: never upload within 24 h of the last Short (inline wait if <= 30 min left).
+           Rendering may start earlier when the 24 h clears by the slot (preflight
+           projection); this gate always judges real elapsed time at upload.
   Layer 1  early momentum: last Short hit >= 2,000 views in its first 24 h -> let it run
            (near 1,700-1,999 -> 1-hour timer, then re-check)
   Layer 2  viral velocity: last Short still doing >= 2,500 views/hr -> hold until it cools for 24 h

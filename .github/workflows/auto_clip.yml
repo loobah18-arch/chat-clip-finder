@@ -78,7 +78,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: 🕐 1 PM ET slot guard + 🕯️ 20h spacing pre-flight (Layer 0)
+    name: 🕐 1 PM ET slot guard + 🕯️ 24h spacing pre-flight (Layer 0)
     runs-on: ubuntu-latest
     # Quick check-up: exits in seconds when it is not time yet; GitHub's frequent
     # crons retry. No job sleeps for hours -- a sleeping run used to make the
@@ -124,7 +124,7 @@ jobs:
         if: steps.clock.outputs.ok == 'true'
         run: python3 -m pip install --quiet requests google-api-python-client google-auth
 
-      - name: 20-hour upload spacing floor & live Layer 1/2 check (Zero-Sleep)
+      - name: 24-hour upload spacing floor & live Layer 1/2 check (Zero-Sleep)
         id: gate
         env:
           # manual "Run workflow" clicks always proceed; scheduled runs (and slot_run / legacy timer) check all safety layers

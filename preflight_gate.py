@@ -4,15 +4,15 @@ Upload Spacing Pre-flight Gate (Layer 0 front-runner for the Hypit pipeline).
 
 Reuses candle_gate.CandleGate.evaluate_upload_spacing() so the workflow can
 skip the entire expensive pipeline (tests, TTS, PO token, 5-tier download,
-render) when fewer than MIN_UPLOAD_SPACING_HOURS (20h floor) have elapsed since
-the last successful YouTube upload — instead of discovering that at the upload
-step. 20h, not 24h: the pipeline starts ~1h before the fixed 1:00 PM ET slot,
-about 23h after yesterday's upload (22h on the spring-forward day), so a 24h
-floor would skip the slot every other day.
+render) when fewer than MIN_UPLOAD_SPACING_HOURS (strict 24h floor) will have
+elapsed by upload time since the last successful YouTube upload — instead of
+discovering that at the upload step. Rendering may start before the floor
+clears when it clears by slot+2h (projection); the uploader then waits until
+max(slot, due) and always gates the upload on the real 24h.
 
 Decision matrix (fail-open by design, mirroring candle_gate.py):
   - no history / no valid entries / parse error  -> proceed (fail-open)
-  - elapsed >= floor (20h)                       -> proceed
+  - elapsed (projected to slot+2h) >= floor (24h) -> proceed
   - remaining <= 30 min                          -> inline sleep, then proceed
   - otherwise                                    -> skip pipeline (proceed=false)
 
@@ -31,7 +31,7 @@ from pathlib import Path
 from candle_gate import CandleGate, MIN_UPLOAD_SPACING_HOURS
 
 DEFAULT_HISTORY = Path(__file__).resolve().parent / "upload_history.json"
-DEFAULT_MIN_SPACING_HOURS = MIN_UPLOAD_SPACING_HOURS  # 20h floor, see candle_gate
+DEFAULT_MIN_SPACING_HOURS = MIN_UPLOAD_SPACING_HOURS  # 24h floor, see candle_gate
 DEFAULT_MAX_INLINE_WAIT_HOURS = 0.5
 HARD_SLEEP_CAP_SECONDS = 1900  # defensive: below the preflight job's 45-min timeout
 
@@ -71,6 +71,7 @@ def decide(
     max_inline_wait_hours: float = DEFAULT_MAX_INLINE_WAIT_HOURS,
     youtube_client=None,
     state_file=None,
+    slot_at=None,
 ) -> dict:
     """Pure decision function (no sleeping, no side effects) for testability."""
     now = now or datetime.now(timezone.utc)
@@ -100,9 +101,17 @@ def decide(
 
     vid = rec.get("video_id") or rec.get("youtube_id")
     elapsed_hours = max((now - published_at).total_seconds() / 3600.0, 0.0)
+    # Render may start before the 24h floor clears when it will clear by
+    # slot+2h: the uploader waits until max(slot, due) and re-gates on real
+    # elapsed time, so uploads land exactly at the due time instead of
+    # drifting later by the render duration every day.
+    horizon = slot_at + timedelta(hours=2) if slot_at is not None else None
+    eff_elapsed = elapsed_hours
+    if horizon is not None and now < horizon:
+        eff_elapsed = elapsed_hours + (horizon - now).total_seconds() / 3600.0
     gate = CandleGate(state_file=Path(state_file)) if state_file else CandleGate()
     spacing = gate.evaluate_upload_spacing(
-        elapsed_hours, min_spacing_hours, max_inline_wait_hours
+        eff_elapsed, min_spacing_hours, max_inline_wait_hours
     )
 
     due_at = published_at + timedelta(hours=min_spacing_hours)
@@ -125,7 +134,10 @@ def decide(
         try:
             live = gate.evaluate_live_channel(youtube_client=youtube_client, history_path=Path(history_path), now=now)
             candle_eval = live.get("candle_evaluation", {}) if isinstance(live, dict) else {}
-            if candle_eval and not candle_eval.get("can_upload", True):
+            # A spacing-only hold that clears within the uploader's inline
+            # wait (<=2h past the slot) does not block rendering.
+            if candle_eval and not candle_eval.get("can_upload", True) \
+                    and not candle_eval.get("requires_spacing_sleep", False):
                 timer_sec = int(candle_eval.get("timer_seconds", 3600))
                 due_time = now + timedelta(seconds=timer_sec)
                 return {
@@ -163,8 +175,14 @@ def main() -> int:
             yt_client = youtube_client()
         except Exception as exc:
             print(f"⚠️ Skipping live Layer 1/2 check ({exc}); evaluating Layer 0 history only.", flush=True)
+        slot_at = None
         try:
-            result = decide(youtube_client=yt_client, max_inline_wait_hours=max_inline)
+            from upload_slot import slot_for
+            slot_at = slot_for()
+        except Exception:
+            pass
+        try:
+            result = decide(youtube_client=yt_client, max_inline_wait_hours=max_inline, slot_at=slot_at)
         except Exception as exc:  # belt-and-braces fail-open
             result = {"proceed": True, "sleep_seconds": 0, "elapsed_hours": None,
                       "last_video_id": None, "remaining_seconds": 0, "due_at": "", "next_cron": "0 * * * *",

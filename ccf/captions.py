@@ -56,6 +56,13 @@ def _clean(t):
     return t.strip()
 
 
+def _ass_safe(t):
+    """Text from chat/titles for ASS events: drop subtitle control chars
+    (braces, backslash, newlines) but keep emoji and normal punctuation."""
+    t = re.sub(r"[{}\\]", "", str(t or ""))
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def group_words(words, max_words=3, max_chars=16, max_gap=0.45):
     groups, cur = [], []
     for w in words:
@@ -212,10 +219,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         card_w, card_h = 900, 220
         card_x = (1080 - card_w) // 2  # 90
         card_y = caption_y - (card_h // 2)  # 590
-        text = ig_comment.get("text", "bro was NOT ready for GTA 6 💀💀")
-        uname = ig_comment.get("username", "vicecity_daily")
-        time_ago = ig_comment.get("time", "2h")
-        likes = ig_comment.get("likes", "38.4K")
+        text = _ass_safe(ig_comment.get("text", "bro was NOT ready for GTA 6 💀💀"))
+        uname = _ass_safe(ig_comment.get("username", "vicecity_daily"))
+        time_ago = _ass_safe(ig_comment.get("time", "2h"))
+        likes = _ass_safe(ig_comment.get("likes", "38.4K"))
 
         # Layer 0: Shadow & White Card (vector path with rounded corners)
         ev.append(f"Dialogue: 0,{_ts(0)},{_ts(duration)},Card,,0,0,0,,{{\\pos({card_x},{card_y})\\p1\\c&H00FFFFFF&\\bord6\\3c&H20000000&\\shad8\\4c&H30000000&}}"

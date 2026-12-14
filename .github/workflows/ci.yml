@@ -31,3 +31,4 @@ jobs:
           python3 test_preflight_gate.py
           python3 test_uploader_gate.py
           python3 test_upload_slot.py
+          python3 test_youtube_fallback.py

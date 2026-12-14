@@ -189,24 +189,45 @@ class TestClockDecision(unittest.TestCase):
                         for h, m in CHECK_TIMES]
                 accepted = [t for t in runs if us.clock_decision(t)["state"] == "run"]
                 self.assertTrue(accepted, (day, delay))
-                # every accepted check starts inside [slot-3h, slot+20m+5m]
+                # every accepted check starts inside [slot-3h, slot+12h catch-up]
                 slot = us.slot_for(accepted[0])
                 for t in accepted:
                     self.assertGreaterEqual(t, slot - us.PRE_SLOT_WINDOW, (day, delay, t))
-                    self.assertLessEqual(t, slot + us.SLOT_TOLERANCE + us.LATE_START_GRACE, (day, delay, t))
+                    self.assertLessEqual(t, slot + us.LATE_CATCHUP_WINDOW, (day, delay, t))
 
     def test_window_bounds_est(self):
-        # slot 18:00 UTC (1 PM EST); window 15:00 .. 18:25 UTC
+        # slot 18:00 UTC (1 PM EST); window 15:00 .. 18:25 UTC, then late catch-up
         self.assertEqual(us.clock_decision(utc(2026, 12, 4, 14, 59))["state"], "early")
         self.assertEqual(us.clock_decision(utc(2026, 12, 4, 15, 0))["state"], "run")
         self.assertEqual(us.clock_decision(utc(2026, 12, 4, 18, 25))["state"], "run")
         late = us.clock_decision(utc(2026, 12, 4, 18, 26))
-        self.assertEqual((late["state"], late["ok"]), ("skip", False))
+        self.assertEqual((late["state"], late["ok"]), ("run", True))
+        self.assertIn("late catch-up", late["reason"])
 
     def test_window_bounds_edt(self):
         self.assertEqual(us.clock_decision(utc(2026, 7, 15, 13, 59))["state"], "early")
         self.assertEqual(us.clock_decision(utc(2026, 7, 15, 14, 0))["state"], "run")
-        self.assertEqual(us.clock_decision(utc(2026, 7, 15, 17, 26))["state"], "skip")
+        self.assertEqual(us.clock_decision(utc(2026, 7, 15, 17, 26))["state"], "run")  # catch-up
+
+    def test_late_catchup_after_et_midnight_for_yesterdays_slot(self):
+        # GitHub starts a Dec 4 check at 00:37 EST on Dec 5: 11h37 after Dec 4's
+        # 1 PM EST slot, still inside the 12h catch-up window for Dec 4.
+        dec = us.clock_decision(utc(2026, 12, 5, 5, 37))
+        self.assertEqual((dec["state"], dec["ok"]), ("run", True))
+        self.assertIn("late catch-up", dec["reason"])
+        # past the window it is just an early check for Dec 5
+        self.assertEqual(us.clock_decision(utc(2026, 12, 5, 6, 37))["state"], "early")
+        # wait_for_slot must not defer a catch-up run (no sleeping until today's slot)
+        clock = FakeClock(utc(2026, 12, 5, 5, 37))
+        self.assertTrue(us.wait_for_slot(now_fn=clock, sleep_fn=clock.sleep, log=lambda *_: None)["ok"])
+        self.assertEqual(clock.slept, [])
+
+    def test_late_catchup_blocked_when_yesterday_already_uploaded(self):
+        with tempfile.TemporaryDirectory() as d:
+            hist = _hist(Path(d) / "h.json", utc(2026, 12, 4, 18, 0))  # Dec 4 slot used
+            dec = us.clock_decision(utc(2026, 12, 5, 5, 37), [hist])
+            self.assertEqual((dec["state"], dec["ok"]), ("skip", False))
+            self.assertIn("already uploaded", dec["reason"])
 
     def test_accepted_run_can_always_wait_for_slot(self):
         # the earliest accepted start is within the uploader's wait cap, so it never defers

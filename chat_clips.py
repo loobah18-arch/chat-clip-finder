@@ -46,7 +46,7 @@ import sys
 from pathlib import Path
 
 from ccf import chat as chatmod
-from ccf import sources, titles
+from ccf import gamecheck, sources, titles
 from ccf.timefmt import hms
 
 
@@ -278,7 +278,16 @@ def main(argv=None):
         if a.min_height and src_h < a.min_height:
             print(f"   ! skipping candidate: resolution {src_w}x{src_h} is below minimum {a.min_height}p", flush=True)
             piece.unlink(missing_ok=True)
-            sys.exit(3)
+            continue
+
+        # Prove the footage is the claimed game (GTA 6 clips only; other games
+        # have no verification profile and rely on discovery filters).
+        if gamecheck.resolve_game_profile(a.game) is not None:
+            ok_game, game_reason = gamecheck.verify_clip(piece, expected_game=a.game)
+            if not ok_game:
+                print(f"   ! skipping candidate: footage check failed ({game_reason})", flush=True)
+                piece.unlink(missing_ok=True)
+                continue
 
         # Early check for webcam if required to avoid wasted whisper and render time
         if a.layout == "viceprint":
@@ -289,7 +298,7 @@ def main(argv=None):
             if not layout:
                 print(f"   ! skipping candidate: no webcam detected (require-cam active)", flush=True)
                 piece.unlink(missing_ok=True)
-                sys.exit(3)
+                continue
 
         # 1. Audio peak alignment around nominal climax
         climax_offset = max(0.0, float(m["nominalEvent"]) - float(m["start"]))
@@ -340,13 +349,17 @@ def main(argv=None):
         piece.unlink(missing_ok=True)
         if not r or not r.get("layout"):
             print(f"   ! skipping candidate: render failed or no webcam detected", flush=True)
-            sys.exit(3)
+            continue
         print(f"   ✅ {out_path}  ({r['layout']} layout, {len(words)} caption words)")
         posts.append({"file": str(out_path), "title": m["title"], "description": m["description"],
                       "tags": m["tags"], "layout": r["layout"],
                       "mode": "viceprint" if r["layout"] == "viceprint" else "stream",
                       "coherence_score": coherence,
                       "audio_peak_db": round(peak_db, 1), "snapped_duration": snapped_dur})
+
+    if not posts:
+        print("   ! no usable clips: every candidate was skipped", flush=True)
+        sys.exit(3)
 
     with open(out_dir / "posts.json", "w", encoding="utf-8") as f:
         json.dump(posts, f, indent=2, ensure_ascii=False)

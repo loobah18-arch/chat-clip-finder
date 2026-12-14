@@ -97,21 +97,19 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
             found = auto_clips._streamer_candidates_for_fallback(set())
         self.assertEqual([c["id"] for c in found], ["tw:1"])
 
-    def test_youtube_bot_block_returns_streamer_clips_not_viceprint(self):
+    def test_youtube_bot_block_stops_viceprint_without_substitute(self):
         cand = [{"id": "yt:1", "url": "https://youtube.com/watch?v=aaaaaaaaaaa",
                  "title": "GTA 6 secrets", "duration": 3600, "platform": "youtube"}]
-        expected = [{"file": "clip.mp4", "title": "Streamer clip", "mode": "stream"}]
         with tempfile.TemporaryDirectory() as td, \
                 patch("auto_clips._load_upload_history", return_value=[]), \
                 patch("ccf.viceprint.discover_viceprint_candidates", return_value=cand), \
                 patch("ccf.viceprint.plan_easter_egg_window",
                       side_effect=RuntimeError("Sign in to confirm you're not a bot")), \
-                patch("auto_clips.produce_streamer_fallback", return_value=expected) as fb, \
+                patch("auto_clips.produce_streamer_fallback") as fb, \
                 patch("auto_clips.save_state"):
             posts = auto_clips.produce_viceprint_short(Path(td), state={})
-        self.assertEqual(posts, expected)
-        self.assertEqual(fb.call_count, 1)
-        self.assertTrue(fb.call_args.kwargs["require_cam"])
+        self.assertEqual(posts, [])
+        self.assertEqual(fb.call_count, 0)  # never substitute a different kind of clip
 
     def test_stream_clip_command_uses_facecam_stack_layout(self):
         cmd = auto_clips.stream_clip_command(

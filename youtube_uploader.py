@@ -81,7 +81,9 @@ def record_upload(video_id, title, video_path, privacy, source_url="", status="u
         "mode": mode, "layout": layout,
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "status": status,
     })
-    HISTORY_FILE.write_text(json.dumps(records[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
+    _tmp = HISTORY_FILE.with_name(f"{HISTORY_FILE.name}.{os.getpid()}.tmp")
+    _tmp.write_text(json.dumps(records[-200:], indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(_tmp, HISTORY_FILE)
 
 
 def run_timer(seconds, interval=600, sleep_fn=time.sleep):
@@ -92,6 +94,29 @@ def run_timer(seconds, interval=600, sleep_fn=time.sleep):
         log(f"⏱️ Timer active: {remaining // 60} minute(s) until re-check...")
         sleep_fn(step)
         remaining -= step
+
+
+def _record_best_time_sample(result):
+    """Give the passive best-time tuner one sample for the last video. The
+    tuner itself guards: once per video, and on-slot uploads only (a late
+    catch-up upload must not teach it the wrong time)."""
+    try:
+        snap = result.get("last_snapshot") or {}
+        vid = snap.get("video_id")
+        if not vid or "total_views" not in snap:
+            return
+        ts = ""
+        records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+        for rec in reversed(records if isinstance(records, list) else []):
+            if isinstance(rec, dict) and rec.get("video_id") == vid:
+                ts = rec.get("timestamp", "")
+                break
+        if not ts:
+            return
+        from upload_time_tuner import record_observation
+        record_observation({"video_id": vid, "timestamp": ts, "view_count": snap.get("total_views")})
+    except Exception:
+        pass
 
 
 def check_candle_gate(force=False, client=None, auto_timer=True, gate=None, sleep_fn=time.sleep):
@@ -113,6 +138,7 @@ def check_candle_gate(force=False, client=None, auto_timer=True, gate=None, slee
                 pass
             return True, f"Could not reach YouTube for the gate ({e}); Layer 0 local clearance granted"
     result = gate.evaluate_live_channel(client)
+    _record_best_time_sample(result)
     ev = result.get("candle_evaluation", {})
     if not ev:
         return result.get("can_upload", True), result.get("reason", "Clearance granted.")

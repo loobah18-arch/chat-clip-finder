@@ -3,7 +3,7 @@
 
 import unittest
 
-from ccf.gamecheck import classify
+from ccf.gamecheck import classify, resolve_game_profile
 
 
 class TestClassify(unittest.TestCase):
@@ -78,6 +78,13 @@ class TestClassify(unittest.TestCase):
         ok_bad, reason = classify("title: Minecraft Secret House", "", expected_game="rdr2")
         self.assertFalse(ok_bad)
         self.assertIn("Minecraft", reason)
+
+    def test_unknown_game_fails_closed_not_gta6(self):
+        ok, reason = classify("title: Valorant gameplay", "", expected_game="valorant")
+        self.assertFalse(ok)
+        self.assertIn("unknown game", reason)
+        self.assertIsNone(resolve_game_profile("valorant"))
+        self.assertEqual(resolve_game_profile("")["label"], "GTA 6")
 
 
 if __name__ == "__main__":

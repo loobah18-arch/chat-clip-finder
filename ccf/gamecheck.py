@@ -125,8 +125,10 @@ GAME_PROFILES = {
 }
 
 
-def resolve_game_profile(expected_game: str = "gta6") -> dict:
-    """Normalizes game names/aliases to a verification profile (defaults to GTA 6)."""
+def resolve_game_profile(expected_game: str = "gta6"):
+    """Normalizes game names/aliases to a verification profile.
+    Empty means GTA 6 (the default); an unknown game returns None so the
+    caller fails closed instead of silently verifying as GTA 6."""
     key = re.sub(r"[^a-z0-9]", "", (expected_game or "gta6").lower())
     aliases = {
         "gta6": "gta6", "gtavi": "gta6", "grandtheftauto6": "gta6", "grandtheftautovi": "gta6",
@@ -137,8 +139,12 @@ def resolve_game_profile(expected_game: str = "gta6") -> dict:
         "skyrim": "skyrim", "elderscrollsv": "skyrim", "elderscrolls5": "skyrim",
         "spiderman": "spiderman", "spiderman2": "spiderman", "marvelsspiderman": "spiderman",
     }
-    canonical = aliases.get(key, "gta6")
-    return GAME_PROFILES[canonical]
+    if not key:
+        return GAME_PROFILES["gta6"]
+    canonical = aliases.get(key)
+    if canonical is None and key in GAME_PROFILES:
+        canonical = key
+    return GAME_PROFILES.get(canonical) if canonical else None
 
 
 def can_read_screen_text() -> bool:
@@ -219,6 +225,8 @@ def classify(meta_text: str = "", on_screen: str = "", ocr_available: bool = Tru
     Pure function: no ffmpeg, no OCR, no network - so it can be unit tested.
     """
     profile = resolve_game_profile(expected_game)
+    if profile is None:
+        return False, f"cannot verify unknown game {expected_game!r}"
     label = profile["label"]
     ignored = profile["ignore_other_labels"]
     blob = f"{meta_text or ''}\n{on_screen or ''}"

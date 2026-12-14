@@ -12,9 +12,12 @@ day):
   EDT (UTC-4): slot 17:00 UTC -> window 14:00-17:25 UTC
 A check more than 3h early, or one the spacing gate holds, exits in seconds and
 a later cron check runs the pipeline -- there is no long-sleeping timer job. A
-run past the window is skipped (tomorrow's check-ups take it); a run on an ET
-day that already has an upload is skipped (no double upload when cron and
-dispatch both land). The pipeline (download + render) runs inside the window
+run on an ET day that already has an upload is skipped (no double upload when cron and
+dispatch both land). GitHub often starts checks many hours late, so a run that
+starts up to 12h after a slot that has no upload yet still runs as a same-day
+catch-up (including after ET midnight, for yesterday's slot) instead of
+skipping the day; the 20h spacing gate and same-day dedupe still apply, and
+the best-time tuner only learns from on-slot uploads. The pipeline (download + render) runs inside the window
 and the uploader waits for the slot (--wait-for-slot, at most 3h) before the
 Candle Gate and the upload, so spacing, Layer 1/2, history and dedupe are all
 evaluated at slot time.
@@ -45,6 +48,7 @@ PIPELINE_LEAD = timedelta(hours=1)  # trigger fires this long before the slot
 MAX_SLOT_WAIT_SECONDS = 3 * 3600   # never park a job longer than this
 PRE_SLOT_WINDOW = timedelta(seconds=MAX_SLOT_WAIT_SECONDS)  # earliest accepted run start
 LATE_START_GRACE = timedelta(minutes=5)  # runner queue/start-up jitter for a check due at slot+20
+LATE_CATCHUP_WINDOW = timedelta(hours=12)  # a run starting this long after an unused slot still uploads that day
 
 
 def _tuned_slot():
@@ -83,6 +87,21 @@ def slot_for(now=None) -> datetime:
     return slot_local.astimezone(timezone.utc)
 
 
+def _recent_slot(now):
+    """(slot, now_for_that_day) of the most recent slot within the catch-up
+    window, else (None, None). Covers a run GitHub starts hours late, even
+    after ET midnight (that run belongs to yesterday's slot)."""
+    now = _aware(now)
+    slot = slot_for(now)
+    if now >= slot:
+        return slot, now
+    y_now = now - timedelta(days=1)
+    y_slot = slot_for(y_now)
+    if y_slot <= now <= y_slot + LATE_CATCHUP_WINDOW:
+        return y_slot, y_now
+    return None, None
+
+
 def trigger_cron(now=None) -> str:
     """The cron line (UTC) that fires PIPELINE_LEAD before today's slot."""
     trig = slot_for(now) - PIPELINE_LEAD
@@ -97,14 +116,16 @@ def slot_status(now=None) -> dict:
     """
     now = _aware(now)
     slot = slot_for(now)
-    if now < slot:
-        state, wait = "early", int((slot - now).total_seconds())
-    elif now <= slot + SLOT_TOLERANCE:
+    recent, _ = _recent_slot(now)
+    ref = recent or slot
+    if now < ref:
+        state, wait = "early", int((ref - now).total_seconds())
+    elif now <= ref + SLOT_TOLERANCE:
         state, wait = "in_window", 0
     else:
         state, wait = "late", 0
-    return {"state": state, "wait_seconds": wait, "slot_at": slot.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "minutes_late": max(int((now - slot).total_seconds() // 60), 0)}
+    return {"state": state, "wait_seconds": wait, "slot_at": ref.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "minutes_late": max(int((now - ref).total_seconds() // 60), 0)}
 
 
 def wait_for_slot(now_fn=None, sleep_fn=time.sleep, log=print, max_wait=MAX_SLOT_WAIT_SECONDS) -> dict:
@@ -168,10 +189,12 @@ def uploads_on_slot_day(history_paths, now=None) -> list:
 
 def clock_decision(now=None, history_paths=()) -> dict:
     """Clock guard for slot-bound runs (schedule, slot_run dispatch, from_timer).
-    run   -> inside [slot - 3h, slot + 20m + grace]: proceed to the gate
+    run   -> inside [slot - 3h, slot + 20m + grace], or a late catch-up: up to
+             LATE_CATCHUP_WINDOW after a slot with no upload that ET day
+             (GitHub starts checks hours late; upload instead of skipping)
     early -> more than 3h before the slot: exit in seconds; a later frequent
              cron check starts the pipeline (no long-sleeping timer)
-    skip   -> already uploaded this ET day, or past the window"""
+    skip   -> already uploaded on the slot's ET day, or past the catch-up window"""
     now = _aware(now)
     slot = slot_for(now)
     base = {"slot_at": slot.strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -179,6 +202,17 @@ def clock_decision(now=None, history_paths=()) -> dict:
     if done:
         return {**base, "state": "skip", "ok": False,
                 "reason": f"already uploaded on this ET day ({', '.join(done)}); no second upload"}
+    recent, recent_now = _recent_slot(now)
+    if recent is not None and recent != slot:
+        done_recent = uploads_on_slot_day(history_paths, recent_now)
+        if done_recent:
+            base = {**base, "slot_at": recent.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            return {**base, "state": "skip", "ok": False,
+                    "reason": f"already uploaded on the catch-up day ({', '.join(done_recent)}); no second upload"}
+    if recent is not None and now > recent + SLOT_TOLERANCE + LATE_START_GRACE:
+        return {**base, "slot_at": recent.strftime("%Y-%m-%dT%H:%M:%SZ"), "state": "run", "ok": True,
+                "reason": f"late catch-up: started {int((now - recent).total_seconds() // 60)}m after the "
+                          f"slot with no upload that day; uploading instead of skipping the day"}
     if now < slot - PRE_SLOT_WINDOW:
         return {**base, "state": "early", "ok": False,
                 "reason": f"{int((slot - now).total_seconds() // 60)}m before the 1 PM ET slot, outside the "
@@ -188,7 +222,7 @@ def clock_decision(now=None, history_paths=()) -> dict:
         return {**base, "state": "run", "ok": True,
                 "reason": "inside today's 1 PM ET pre-slot window"}
     return {**base, "state": "skip", "ok": False,
-            "reason": f"{int((now - slot).total_seconds() // 60)}m past today's 1 PM ET slot; "
+            "reason": f"{int((now - (recent or slot)).total_seconds() // 60)}m past the last unused slot; "
                       f"tomorrow's checks take it"}
 
 

@@ -3,8 +3,12 @@
 Unit tests for Jack Craig Candle Gate module.
 """
 
+import json
+import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import MagicMock
 from candle_gate import CandleGate, VIEW_THRESHOLD_PER_HOUR, SUSTAINED_HOURS_REQUIRED
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -140,6 +144,28 @@ class TestCandleGate(unittest.TestCase):
         self.assertFalse(res2["can_upload"])
         self.assertFalse(res2["requires_spacing_sleep"])
         self.assertEqual(res2["decision"], "UPLOAD_BLOCKED_24H_SPACING")
+
+    def test_live_rechecks_minutes_apart_do_not_add_fake_hour_candles(self):
+        published = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        client = MagicMock()
+        client.videos().list().execute.return_value = {
+            "items": [{"snippet": {"title": "t", "publishedAt": published.isoformat()},
+                       "statistics": {"viewCount": "1000000"}}]
+        }
+        with tempfile.TemporaryDirectory() as d:
+            hist = Path(d) / "h.json"
+            hist.write_text(json.dumps([{"video_id": "abc123", "status": "uploaded",
+                                         "timestamp": published.isoformat()}]))
+            gate = CandleGate(Path(d) / "s.json")
+            t0 = datetime(2026, 12, 12, tzinfo=timezone.utc)
+            r1 = gate.evaluate_live_channel(client, history_path=hist, now=t0)
+            r2 = gate.evaluate_live_channel(client, history_path=hist, now=t0 + timedelta(minutes=1))
+            r3 = gate.evaluate_live_channel(client, history_path=hist, now=t0 + timedelta(minutes=2))
+            self.assertEqual(len(r1["hourly_candles"]), 1)
+            self.assertEqual(r2["hourly_candles"], r1["hourly_candles"])  # reused, not appended
+            self.assertEqual(r3["hourly_candles"], r1["hourly_candles"])
+            r4 = gate.evaluate_live_channel(client, history_path=hist, now=t0 + timedelta(hours=2))
+            self.assertEqual(len(r4["hourly_candles"]), 2)  # a real hour later appends
 
 
 if __name__ == "__main__":

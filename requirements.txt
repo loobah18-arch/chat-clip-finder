@@ -1,13 +1,17 @@
+# Pinned exact versions: the workflows run with repo secrets present, so
+# tool versions must not drift to whatever is newest on the day.
 # Finding moments needs nothing extra. Making Shorts needs:
-yt-dlp>=2025.1.1          # YouTube / Twitch segment + chat download
-faster-whisper>=1.0.0     # word-by-word captions (CPU is fine)
-numpy
-Pillow>=10.0.0
-pytesseract>=0.3.10
-opencv-python-headless>=4.8   # webcam detection (YuNet) & screen-text game check
-edge-tts>=6.1.0               # Viceprint formula fast narration voiceover
+yt-dlp==2026.12.06          # YouTube / Twitch segment + chat download
+yt-dlp-ejs==0.9.0
+bgutil-ytdlp-pot-provider==2.0.2
+faster-whisper==1.2.1       # word-by-word captions (CPU is fine)
+numpy==2.2.6
+Pillow==11.3.0
+pytesseract==0.3.13
+opencv-python-headless==4.12.0.88  # webcam detection (YuNet) & screen-text game check
+edge-tts==7.4.2             # Viceprint formula fast narration voiceover
 # Uploading to YouTube:
-google-api-python-client
-google-auth-oauthlib
-google-auth-httplib2
-requests
+google-api-python-client==2.204.1
+google-auth-oauthlib==1.5.0
+google-auth-httplib2==0.4.4
+requests==2.34.2

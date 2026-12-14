@@ -29,7 +29,9 @@ def _load(path: Path = DEFAULT_STATE) -> Dict[str, Any]:
 
 
 def _save(state: Dict[str, Any], path: Path = DEFAULT_STATE) -> None:
-    path.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    _tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(_tmp, path)
 
 
 def _score_entry(entry: Dict[str, Any]) -> Optional[float]:
@@ -53,11 +55,19 @@ def record_observation(entry: Dict[str, Any], path: Path = DEFAULT_STATE) -> Dic
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         local = dt.astimezone(ET)
+        vid = str(entry.get("video_id") or entry.get("youtube_id") or entry.get("id") or "")
+        recorded = state.setdefault("recorded", [])
+        if vid and vid in recorded:
+            return state  # once per video
         cand = min(CANDIDATES, key=lambda c: abs((c[0] * 60 + c[1]) - (local.hour * 60 + local.minute)))
+        if abs((cand[0] * 60 + cand[1]) - (local.hour * 60 + local.minute)) > 25:
+            return state  # late catch-up/off-slot upload: upload it, but do not learn from it
         key = f"{cand[0]:02d}:{cand[1]:02d}"
         score = _score_entry(entry)
         if score is None:
             return state
+        if vid:
+            recorded.append(vid)
         bucket = slots.setdefault(key, {"samples": 0, "total_score": 0.0})
         bucket["samples"] = int(bucket.get("samples", 0)) + 1
         bucket["total_score"] = float(bucket.get("total_score", 0.0)) + score

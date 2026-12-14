@@ -16,6 +16,7 @@ Implements the 2-layer algorithmic rules governing when to upload the next video
 
 import sys
 import json
+import os
 import argparse
 from pathlib import Path
 from typing import Dict, List, Any, Tuple
@@ -267,7 +268,9 @@ class CandleGate:
 
     def save_state(self, state: Dict[str, Any]) -> None:
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        self.state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        _tmp = self.state_file.with_name(f"{self.state_file.name}.{os.getpid()}.tmp")
+        _tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        os.replace(_tmp, self.state_file)
 
     def load_state(self) -> Dict[str, Any]:
         if not self.state_file.exists():
@@ -359,19 +362,27 @@ class CandleGate:
             history_candles = state.get("hourly_candles", [])
             last_snapshot = state.get("last_snapshot", {})
 
-            # Calculate hourly delta
+            # Calculate hourly delta. Candles are per-hour, not per-call: a
+            # re-check minutes after the last snapshot reuses the last candle
+            # instead of appending a fake near-zero "hour".
+            append_candle = True
             if last_snapshot.get("video_id") == vid_id and "timestamp" in last_snapshot:
                 prev_views = last_snapshot.get("total_views", 0)
                 try:
                     prev_time = datetime.fromisoformat(last_snapshot["timestamp"])
-                    delta_hours = max((now - prev_time).total_seconds() / 3600.0, 0.1)
-                    hourly_velocity = max(int((total_views - prev_views) / delta_hours), 0)
+                    delta_hours = max((now - prev_time).total_seconds() / 3600.0, 0.0)
+                    if delta_hours < 0.9 and history_candles:
+                        hourly_velocity = history_candles[-1]
+                        append_candle = False
+                    else:
+                        hourly_velocity = max(int((total_views - prev_views) / max(delta_hours, 0.1)), 0)
                 except Exception:
                     hourly_velocity = int(total_views / elapsed_hours)
             else:
                 hourly_velocity = int(total_views / elapsed_hours)
 
-            history_candles.append(hourly_velocity)
+            if append_candle:
+                history_candles.append(hourly_velocity)
             history_candles = history_candles[-48:]
 
             # Layer 0: Minimum Upload Spacing Guard (MIN_UPLOAD_SPACING_HOURS floor)

@@ -298,6 +298,17 @@ class TestChatClipFinder(unittest.TestCase):
             # Ensure word-by-word subtitles are omitted
             self.assertNotIn("Cap", txt.split("[Events]")[1])
 
+            # Chat text must not inject ASS codes or extra event lines
+            evil = dict(ig_comment, text="nice play {\\pos(10,10)} wow\nINJECTED",
+                        username="eve{il", likes="1\\N2")
+            build_ass(out, [], 10.0, ig_comment=evil, style="ig-comment")
+            txt = out.read_text(encoding="utf-8")
+            self.assertNotIn("INJECTED", txt.splitlines()[0])
+            # the injected line must not become its own event line
+            self.assertFalse(any(line.strip() == "INJECTED" for line in txt.splitlines()))
+            self.assertNotIn("{\\pos(10,10)} wow", txt)
+            self.assertIn("nice play pos(10,10) wow INJECTED", txt)
+
             # Stage HUD badges (HOOK/SETUP/CLIMAX/PAYOFF) must not appear on 50s clips
             out_50 = Path(tmpdir) / "ig_50.ass"
             build_ass(out_50, [], 50.0, ig_comment=ig_comment, style="ig-comment", credit="@ohnePixel")
@@ -625,8 +636,8 @@ class TestChatClipFinder(unittest.TestCase):
             self.assertEqual(auto_clips.resolve_mode("auto", hist), "stream")
             hist.write_text(json.dumps([{"video_id": "v2", "status": "uploaded", "mode": "stream"}]), encoding="utf-8")
             self.assertEqual(auto_clips.resolve_mode("auto", hist), "stream")
-            # Even explicit viceprint resolves to stream under Twitch-only policy.
-            self.assertEqual(auto_clips.resolve_mode("viceprint", hist), "stream")
+            # Explicit viceprint from a hand run is honoured; daily auto stays stream.
+            self.assertEqual(auto_clips.resolve_mode("viceprint", hist), "viceprint")
             self.assertEqual(auto_clips.resolve_mode("stream", hist), "stream")
 
         # Verify auto_clips.main exists and handles --help cleanly
@@ -713,6 +724,37 @@ class TestChatClipFinder(unittest.TestCase):
              patch("ccf.sources._run") as mock_run:
             sources.fetch_chat("https://www.twitch.tv/videos/1234567", tmpdir, timeout=45)
         self.assertEqual(mock_run.call_args.kwargs.get("timeout"), 45)
+
+    def test_run_log_redacts_po_token_and_visitor_data(self):
+        import contextlib
+        import io
+        from ccf import sources
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(RuntimeError):
+                sources._run(["false", "--extractor-args",
+                              "youtube:po_token=web.gvs+SECRETTOKEN;visitor_data=VISITORDATA"], "test")
+        out = buf.getvalue()
+        self.assertNotIn("SECRETTOKEN", out)
+        self.assertNotIn("VISITORDATA", out)
+        self.assertIn("[REDACTED]", out)
+
+    def test_phone_offline_stamp_skips_rewait_within_run(self):
+        import os
+        from unittest.mock import patch
+        from ccf import phone_route
+        with tempfile.TemporaryDirectory() as td, \
+                patch.dict(os.environ, {"RUNNER_TEMP": td, "PHONE_WAIT_MINUTES": "10"}):
+            phone_route._phone_wait_left = None
+            calls = []
+            def fake_wait(node, max_wait, **kw):
+                calls.append(1)
+                return False
+            with patch.object(phone_route, "wait_until_online", fake_wait):
+                self.assertFalse(phone_route._phone_ready("node1"))
+                self.assertFalse(phone_route._phone_ready("node1"))
+            self.assertEqual(len(calls), 1)  # waited once, then remembered offline
+            phone_route._phone_wait_left = None
 
     def test_viceprint_strips_vod_dates_parses_vtt_and_aborts_webcam_vod(self):
         from unittest.mock import patch

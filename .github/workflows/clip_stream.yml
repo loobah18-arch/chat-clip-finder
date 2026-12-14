@@ -127,7 +127,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          pip install -U --pre yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
           pip install -r requirements.txt
 
       - name: Cache Whisper model
@@ -141,7 +140,7 @@ jobs:
         run: |
           set -uo pipefail
           echo "📦 Installing youtube-po-token-generator..."
-          npm install -g youtube-po-token-generator 2>/dev/null || true
+          npm install -g youtube-po-token-generator@0.6.0 2>/dev/null || true
 
           # Generate fresh PO token + visitor_data via headless Node.js
           POT_JSON=$(timeout 30 node -e "
@@ -160,12 +159,12 @@ jobs:
             echo "⚠️ PO Token generation failed — starting bgutil Docker fallback"
             echo "po_token=" >> "$GITHUB_OUTPUT"
             echo "visitor_data=" >> "$GITHUB_OUTPUT"
-            docker run -d --name bgutil-provider --restart always -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider 2>/dev/null || true
+            docker run -d --name bgutil-provider --restart always -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider:2.0.2 2>/dev/null || true
             for i in {1..10}; do
               curl -s http://127.0.0.1:4416/ping 2>/dev/null && echo "✅ bgutil Docker ready on :4416" && break
               sleep 1
             done
-            pip install -U bgutil-ytdlp-pot-provider 2>/dev/null || true
+            pip install bgutil-ytdlp-pot-provider==2.0.2 2>/dev/null || true
           fi
 
       - name: YouTube cookies & proxy (from repo secrets)
@@ -203,8 +202,7 @@ jobs:
       - name: Download TwitchDownloaderCLI (Twitch links only)
         if: ${{ env.IS_DEMO != 'true' && contains(inputs.vod_url, 'twitch') }}
         run: |
-          URL=$(curl -s https://api.github.com/repos/lay295/TwitchDownloader/releases/latest | grep -o 'https://[^"]*CLI[^"]*Linux-x64.zip' | head -n 1)
-          [ -z "$URL" ] && URL="https://github.com/lay295/TwitchDownloader/releases/download/1.55.2/TwitchDownloaderCLI-1.55.2-Linux-x64.zip"
+          URL="https://github.com/lay295/TwitchDownloader/releases/download/1.55.2/TwitchDownloaderCLI-1.55.2-Linux-x64.zip"
           curl -sL -o tdl.zip "$URL" && unzip -o -q tdl.zip && chmod +x TwitchDownloaderCLI
 
       - name: Make the Shorts

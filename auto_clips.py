@@ -45,7 +45,9 @@ def load_state() -> Dict[str, Any]:
 def save_state(state: Dict[str, Any]) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
     items = sorted(state.items(), key=lambda kv: kv[1].get("at", 0), reverse=True)[:500]
-    STATE.write_text(json.dumps(dict(items), indent=1, ensure_ascii=False), encoding="utf-8")
+    _tmp = STATE.with_name(f"{STATE.name}.{os.getpid()}.tmp")
+    _tmp.write_text(json.dumps(dict(items), indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(_tmp, STATE)
 
 
 def _load_upload_history(history_path: Path = Path("upload_history.json")) -> List[Dict[str, Any]]:
@@ -59,8 +61,9 @@ def _load_upload_history(history_path: Path = Path("upload_history.json")) -> Li
 
 
 def resolve_mode(requested_mode: str, history_path: Path = Path("upload_history.json")) -> str:
-    """Twitch-only policy: always use the stream (Twitch chat/streamer clip) mode."""
-    return "stream"
+    """Daily/scheduled runs use stream mode (auto -> stream, Twitch-only).
+    An explicit viceprint request from a hand run is honoured as asked."""
+    return "viceprint" if str(requested_mode).lower() == "viceprint" else "stream"
 
 
 def resolve_game(requested: str, history_path: Path = Path("upload_history.json")) -> str:
@@ -90,6 +93,15 @@ def _uploaded_source_ids(records: List[Dict[str, Any]]) -> set:
         if m:
             ids.add(f"yt:{m.group(1)}")
     return ids
+
+
+def _seen_success_ids(state: Dict[str, Any], history_records: Optional[List[Dict[str, Any]]] = None) -> set:
+    """Ids to skip: successful clips + uploaded sources. Failed attempts are
+    NOT remembered forever, so a transient failure can be retried next run."""
+    if history_records is None:
+        history_records = _load_upload_history()
+    return ({k for k, v in state.items() if isinstance(v, dict) and v.get("ok", False)}
+            | _uploaded_source_ids(history_records))
 
 
 def _is_dense_guide_speech(words: List[Dict[str, Any]], raw_dur: float) -> bool:
@@ -292,7 +304,7 @@ def produce_viceprint_short(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     records = _load_upload_history()
-    seen_ids = {k for k, v in state.items() if isinstance(v, dict) and v.get("ok", False)} | _uploaded_source_ids(records)
+    seen_ids = _seen_success_ids(state, records)
     print("🔎 Searching for game Easter eggs & hidden secrets for Viceprint mode...", flush=True)
     extra_q = topic_id.replace("_", " ").strip() if topic_id else None
     candidates = viceprint.discover_viceprint_candidates(
@@ -492,24 +504,13 @@ def produce_viceprint_short(
         except Exception as exc:
             err_str = str(exc)
             if is_youtube and discover.is_youtube_bot_block(err_str):
-                yt_blocked = True
-                print("   🛡️ YouTube bot-block on this runner IP; switching to Twitch STREAMER clips only (no Viceprint).", flush=True)
-                known = seen_ids | {c["id"] for c in candidates}
-                posts = produce_streamer_fallback(
-                    out_dir / "streamer_fallback", state, known,
-                    game=game, count=count, top=top, min_views=min_views,
-                    cookies=cookies, proxy=proxy, whisper_model=whisper_model,
-                    tdl=tdl, streamers_file=streamers_file, require_cam=True, passthru=passthru,
-                )
-                if not posts:
-                    print("   ⚠️ No facecam streamer clip worked; retrying Twitch streamers without the facecam requirement...", flush=True)
-                    posts = produce_streamer_fallback(
-                        out_dir / "streamer_fallback_nocam", state, known,
-                        game=game, count=count, top=top, min_views=min_views,
-                        cookies=cookies, proxy=proxy, whisper_model=whisper_model,
-                        tdl=tdl, streamers_file=streamers_file, require_cam=False, passthru=passthru,
-                    )
-                return posts
+                # Viceprint is only made when YouTube fetching works. On a
+                # bot-block, stop: never substitute a different kind of clip.
+                print("   🛡️ YouTube bot-block on this runner IP; Viceprint stops here (no substitute clip).", flush=True)
+                state[cand["id"]] = {"title": cand["title"], "url": cand["url"], "at": int(time.time()), "ok": False}
+                save_state(state)
+                shutil.rmtree(cand_dir, ignore_errors=True)
+                return []
             print(f"   ! Candidate failed ({exc}); trying next candidate...", flush=True)
             state[cand["id"]] = {"title": cand["title"], "url": cand["url"], "at": int(time.time()), "ok": False}
             save_state(state)
@@ -570,22 +571,8 @@ def main(argv=None):
         if a.list:
             return 0
         if not posts:
-            # Keep the daily cadence: if Viceprint found nothing, use Twitch streamer clips.
-            print("\n⚠️ Viceprint produced nothing; using Twitch streamer clips so the channel still gets a Short today...", flush=True)
-            seen = set(state) | _uploaded_source_ids(_load_upload_history())
-            posts = produce_streamer_fallback(
-                out_root / "01_streamer_fallback", state, seen,
-                game=a.game, count=a.count, top=a.top, min_views=a.min_views,
-                cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
-                tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
-            )
-            if not posts:
-                posts = produce_streamer_fallback(
-                    out_root / "01_streamer_fallback_nocam", state, seen,
-                    game=a.game, count=a.count, top=a.top, min_views=a.min_views,
-                    cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
-                    tdl=a.tdl, streamers_file=a.streamers, require_cam=False, passthru=passthru,
-                )
+            # Viceprint only: never substitute a streamer clip in this path.
+            print("\n⚠️ Viceprint produced nothing; no substitute clip is made in Viceprint mode.", flush=True)
         if posts:
             (out_root / "posts.json").write_text(json.dumps(posts, indent=2, ensure_ascii=False), encoding="utf-8")
             print(f"\n🎉 {len(posts)} Short rendered successfully. Saved to {out_root}/posts.json", flush=True)
@@ -594,7 +581,7 @@ def main(argv=None):
         return EXIT_NO_CLIPS
 
     print(f"🔎 Looking for today's top {'GTA 6' if a.game == 'gta6' else a.game} streams and videos...", flush=True)
-    stream_seen = set(state) | _uploaded_source_ids(_load_upload_history())
+    stream_seen = _seen_success_ids(state)
     picks, ranked = discover.discover(a.game, a.count, a.min_minutes, a.min_views, stream_seen,
                                       cookies, proxy, a.streamers)
     print(f"\n{len(ranked)} new candidates passed the filters. Top 10:")
@@ -611,10 +598,12 @@ def main(argv=None):
         return 0
 
     all_posts, done = [], 0
+    attempted_ids = set()
     if picks:
         candidates = ranked if ranked else picks
         yt_fail_streak = 0
         for n, c in enumerate(candidates, 1):
+            attempted_ids.add(c["id"])
             if done >= a.count:
                 break
             if yt_fail_streak >= 2 and c.get("platform") == "youtube":
@@ -655,28 +644,19 @@ def main(argv=None):
                     yt_fail_streak = 0
                 print(f"   ! skipped (exit {rc}), trying next candidate...", flush=True)
 
-    if not all_posts and a.mode != "stream":
-        print("\n⚠️ No valid streamer with facecam found; falling back to Viceprint mode to maintain daily cadence...", flush=True)
-        sub = out_root / "01_viceprint_fallback"
-        all_posts = produce_viceprint_short(
-            sub, state=state, topic_id=a.topic, proxy=proxy, cookies=cookies,
-            whisper_model=a.whisper_model, list_only=False, tdl=a.tdl,
-            game=a.game, count=a.count, top=a.top, min_views=a.min_views,
-            streamers_file=a.streamers, passthru=passthru,
-        )
-
     if not all_posts:
         # Last resort, never skip a day: fresh Twitch streamer clips (no Viceprint).
         print("\n⚠️ Still nothing; forcing a Twitch streamer clip so today still has a Short...", flush=True)
+        fallback_seen = _seen_success_ids(state) | attempted_ids
         all_posts = produce_streamer_fallback(
-            out_root / "01_streamer_fallback", state, stream_seen,
+            out_root / "01_streamer_fallback", state, fallback_seen,
             game=a.game, count=a.count, top=a.top, min_views=a.min_views,
             cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
             tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
         )
         if not all_posts:
             all_posts = produce_streamer_fallback(
-                out_root / "01_streamer_fallback_nocam", state, stream_seen,
+                out_root / "01_streamer_fallback_nocam", state, fallback_seen,
                 game=a.game, count=a.count, top=a.top, min_views=a.min_views,
                 cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
                 tdl=a.tdl, streamers_file=a.streamers, require_cam=False, passthru=passthru,

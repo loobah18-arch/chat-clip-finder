@@ -100,15 +100,33 @@ def wait_budget_seconds() -> float:
         return 600.0
 
 
+def _offline_stamp_path() -> str:
+    base = os.environ.get("RUNNER_TEMP") or os.environ.get("TMPDIR") or "/tmp"
+    return os.path.join(base, "chatclip_phone_offline_until")
+
+
 def _phone_ready(node: str) -> bool:
     global _phone_wait_left
     if _phone_wait_left is None:
         _phone_wait_left = wait_budget_seconds()
+    # Offline stamp shared across subprocesses in this run: wait once per run,
+    # not once per clip. Expires after the wait budget, so a later run retries.
+    try:
+        with open(_offline_stamp_path(), encoding="utf-8") as f:
+            if float(f.read().strip() or 0) > time.time():
+                return False
+    except Exception:
+        pass
     t0 = time.monotonic()
     ok = wait_until_online(node, _phone_wait_left)
     _phone_wait_left = max(_phone_wait_left - (time.monotonic() - t0), 0.0)
     if not ok:
         print(f"⚠️ Phone exit node {node} still offline; falling back to cookies + PO token.", flush=True)
+        try:
+            with open(_offline_stamp_path(), "w", encoding="utf-8") as f:
+                f.write(str(time.time() + wait_budget_seconds()))
+        except Exception:
+            pass
     return ok
 
 

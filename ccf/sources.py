@@ -97,7 +97,12 @@ def _ytdlp_base(cookies=None, proxy=None, client=None, pot=True, no_cookies=Fals
 
 
 def _run(cmd, what, timeout=300, env=None):
-    logged_cmd = [c if not c.startswith("--cookies") else "--cookies [REDACTED]" for c in cmd]
+    def _redact(c):
+        if c.startswith("--cookies"):
+            return "--cookies [REDACTED]"
+        c = re.sub(r"(po_token=)[^;\s]+", r"\1[REDACTED]", c)
+        return re.sub(r"(visitor_data=)[^;\s]+", r"\1[REDACTED]", c)
+    logged_cmd = [_redact(c) for c in cmd]
     print(f"   $ {' '.join(logged_cmd)} ... ({what})", flush=True)
     try:
         res = subprocess.run(cmd, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)

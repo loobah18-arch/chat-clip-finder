@@ -157,7 +157,7 @@ jobs:
     steps:
       - name: 🛡️ Launch bgutil PO Token Provider Container
         run: |
-          docker run -d --name bgutil-provider --restart always -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider 2>/dev/null || true
+          docker run -d --name bgutil-provider --restart always -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider:2.0.2 2>/dev/null || true
           for i in {1..10}; do
             if curl -s http://127.0.0.1:4416/ping 2>/dev/null | grep -q "version"; then
               echo "✅ bgutil Docker ready on :4416"
@@ -178,7 +178,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fontconfig fonts-montserrat fonts-noto-color-emoji tesseract-ocr
           sudo fc-cache -f 2>/dev/null || true
-          pip install -U --pre yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider
           pip install -r requirements.txt
 
       - name: Cache Whisper model
@@ -191,7 +190,7 @@ jobs:
         id: pot_gen
         run: |
           set -uo pipefail
-          sudo npm install -g youtube-po-token-generator 2>/dev/null || npm install -g youtube-po-token-generator || true
+          sudo npm install -g youtube-po-token-generator@0.6.0 2>/dev/null || npm install -g youtube-po-token-generator@0.6.0 || true
           GLOBAL_NODE_ROOT="$(npm root -g 2>/dev/null || true)"
           POT_JSON=$(NODE_PATH="$GLOBAL_NODE_ROOT" timeout 30 node -e "
             const { generate } = require('youtube-po-token-generator');
@@ -269,8 +268,7 @@ jobs:
 
       - name: Download TwitchDownloaderCLI
         run: |
-          URL=$(curl -s https://api.github.com/repos/lay295/TwitchDownloader/releases/latest | grep -o 'https://[^"]*CLI[^"]*Linux-x64.zip' | head -n 1)
-          [ -z "$URL" ] && URL="https://github.com/lay295/TwitchDownloader/releases/download/1.55.2/TwitchDownloaderCLI-1.55.2-Linux-x64.zip"
+          URL="https://github.com/lay295/TwitchDownloader/releases/download/1.55.2/TwitchDownloaderCLI-1.55.2-Linux-x64.zip"
           curl -sL -o tdl.zip "$URL" && unzip -o -q tdl.zip && chmod +x TwitchDownloaderCLI || echo "TwitchDownloader unavailable"
 
       - name: 🔑 Mint short-lived Tailscale key
@@ -365,7 +363,9 @@ jobs:
           rm -f youtube_cookies.txt
           ls -lhR clips/ 2>/dev/null | head -50
           if [ "$RC" -eq 3 ]; then
-            echo "ℹ️ No eligible Shorts could be generated this cycle."
+            echo "::error title=No clip today::No eligible Shorts could be generated this cycle."
+            echo "### ❌ No clip generated this cycle" >> "$GITHUB_STEP_SUMMARY"
+            exit 3
           elif [ "$RC" -ne 0 ]; then
             exit "$RC"
           fi

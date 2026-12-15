@@ -141,6 +141,12 @@ OTHER_GAME_TITLE_RE = re.compile(
     r"red\s+dead(?:\s+redemption)?(?:\s*2)?|rdr\s?2|arthur\s+morgan|"
     r"cyberpunk(?:\s*2077)?|night\s+city|elden\s+ring|skyrim|elder\s+scrolls|"
     r"spider[-\s]?man)\b", re.I)
+# Categories for the "other games" turns: only these games are verified by
+# ccf/gamecheck.py, and only VODs from streamers.txt count.
+VERIFIED_GAME_CATEGORIES = (
+    "Grand Theft Auto V", "Red Dead Redemption 2", "Cyberpunk 2077",
+    "Elden Ring", "The Elder Scrolls V: Skyrim", "Marvel's Spider-Man 2",
+)
 OTHER_GAME_KEYS = (
     ("gta5", re.compile(r"gta\s?(?:5|v)|grand\s+theft\s+auto\s+(?:5|v)|los\s+santos", re.I)),
     ("rdr2", re.compile(r"red\s+dead|rdr\s?2|arthur\s+morgan", re.I)),
@@ -311,16 +317,46 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                     vc["_cat_verified"] = True
                     vids.append(vc)
                     seen_tw.add(str(v.get("id")))
-        # Always include followed/popular streamers from streamers.txt.
-        for login in logins:
-            u = _twitch_get("users?login=" + urllib.parse.quote(login), token, cid).get("data") or []
-            if u:
-                for v in _twitch_get(f"videos?user_id={u[0]['id']}&type=archive&first=5", token, cid)["data"]:
-                    if str(v.get("id")) not in seen_tw:
+        if is_other:
+            # Category-first: find which verified games the saved streamers
+            # actually played, instead of scanning their recent VODs one by one.
+            wanted = {str(l).lower() for l in logins}
+            for category in VERIFIED_GAME_CATEGORIES:
+                games = _twitch_get("games?name=" + urllib.parse.quote(category), token, cid).get("data") or []
+                if not games:
+                    try:
+                        games = _twitch_get(
+                            "search/categories?query=" + urllib.parse.quote(category) + "&first=5",
+                            token, cid).get("data") or []
+                    except Exception:
+                        games = []
+                for game in games[:1]:
+                    try:
+                        cat_vids = _twitch_get(
+                            f"videos?game_id={game['id']}&period=month&sort=views&type=archive&first=100",
+                            token, cid).get("data") or []
+                    except Exception:
+                        continue
+                    for v in cat_vids:
+                        if str(v.get("user_login", "")).lower() not in wanted:
+                            continue
+                        if str(v.get("id")) in seen_tw:
+                            continue
                         vc = dict(v)
-                        vc["_cat_verified"] = False
+                        vc["_cat_verified"] = True
                         vids.append(vc)
                         seen_tw.add(str(v.get("id")))
+        else:
+            # GTA 6: the saved streamers' recent VODs plus the category list.
+            for login in logins:
+                u = _twitch_get("users?login=" + urllib.parse.quote(login), token, cid).get("data") or []
+                if u:
+                    for v in _twitch_get(f"videos?user_id={u[0]['id']}&type=archive&first=5", token, cid)["data"]:
+                        if str(v.get("id")) not in seen_tw:
+                            vc = dict(v)
+                            vc["_cat_verified"] = False
+                            vids.append(vc)
+                            seen_tw.add(str(v.get("id")))
     except Exception as e:
         print(f"   ! Twitch lookup failed: {e}", flush=True)
         return []

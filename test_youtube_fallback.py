@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """YouTube bot-block detection and the Twitch fallback used when a runner IP is blocked."""
+import json
 import os
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -96,6 +98,38 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         with patch.dict(os.environ, creds), patch.object(discover, "twitch_top", return_value=vods):
             found = auto_clips._streamer_candidates_for_fallback(set())
         self.assertEqual([c["id"] for c in found], ["tw:1"])
+
+    def test_other_game_search_uses_categories_and_saved_streamers(self):
+        class Resp:
+            def __init__(self, body): self.body = body
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return self.body.encode()
+
+        def fake_urlopen(req, data=None, timeout=None):
+            return Resp(json.dumps({"access_token": "tok"}))
+
+        def fake_get(path, token, client_id):
+            if path.startswith("games?name="):
+                return {"data": [{"id": "g1", "name": "Cyberpunk 2077"}]}
+            if path.startswith("videos?game_id="):
+                return {"data": [
+                    {"id": "11", "url": "https://twitch.tv/videos/11", "title": "Cyberpunk 2077 secrets",
+                     "user_login": "shroud", "user_name": "Shroud", "duration": "1h0m0s",
+                     "view_count": "20000", "game_name": "Cyberpunk 2077"},
+                    {"id": "12", "url": "https://twitch.tv/videos/12", "title": "Cyberpunk 2077 speedrun",
+                     "user_login": "random", "user_name": "Random", "duration": "1h0m0s",
+                     "view_count": "90000", "game_name": "Cyberpunk 2077"},
+                ]}
+            return {"data": []}
+
+        creds = {"TWITCH_CLIENT_ID": "id", "TWITCH_CLIENT_SECRET": "secret"}
+        with patch.dict(os.environ, creds), \
+                patch.object(urllib.request, "urlopen", fake_urlopen), \
+                patch.object(discover, "_twitch_get", fake_get):
+            found = discover.twitch_top("other", n=20, logins=["shroud"])
+        self.assertEqual([c["id"] for c in found], ["tw:11"])
+        self.assertTrue(found[0]["followed"])
 
     def test_chess_stream_is_not_other_gameplay(self):
         # The 14 Dec bad upload: "WITTY ALIEN vs GOTHAM CHESS" was clipped

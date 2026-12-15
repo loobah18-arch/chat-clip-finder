@@ -140,12 +140,15 @@ OTHER_GAME_TITLE_RE = re.compile(
     r"\b(gta\s?5|gta\s?v|grand\s+theft\s+auto\s?(?:5|v)|los\s+santos|"
     r"red\s+dead(?:\s+redemption)?(?:\s*2)?|rdr\s?2|arthur\s+morgan|"
     r"cyberpunk(?:\s*2077)?|night\s+city|elden\s+ring|skyrim|elder\s+scrolls|"
-    r"spider[-\s]?man)\b", re.I)
+    r"spider[-\s]?man|valorant|minecraft|fortnite|call\s+of\s+duty|warzone|"
+    r"apex\s+legends|league\s+of\s+legends|counter[-\s]?strike|cs2|rainbow\s+six|siege)\b", re.I)
 # Categories for the "other games" turns: only these games are verified by
 # ccf/gamecheck.py, and only VODs from streamers.txt count.
 VERIFIED_GAME_CATEGORIES = (
     "Grand Theft Auto V", "Red Dead Redemption 2", "Cyberpunk 2077",
     "Elden Ring", "The Elder Scrolls V: Skyrim", "Marvel's Spider-Man 2",
+    "VALORANT", "Minecraft", "Fortnite", "Call of Duty: Warzone",
+    "Apex Legends", "League of Legends", "Counter-Strike 2", "Rainbow Six Siege",
 )
 OTHER_GAME_KEYS = (
     ("gta5", re.compile(r"gta\s?(?:5|v)|grand\s+theft\s+auto\s+(?:5|v)|los\s+santos", re.I)),
@@ -154,6 +157,14 @@ OTHER_GAME_KEYS = (
     ("eldenring", re.compile(r"elden\s+ring", re.I)),
     ("skyrim", re.compile(r"skyrim|elder\s+scrolls", re.I)),
     ("spiderman", re.compile(r"spider[-\s]?man", re.I)),
+    ("valorant", re.compile(r"valorant", re.I)),
+    ("minecraft", re.compile(r"minecraft", re.I)),
+    ("fortnite", re.compile(r"fortnite", re.I)),
+    ("callofduty", re.compile(r"call\s+of\s+duty|warzone", re.I)),
+    ("apex", re.compile(r"apex\s+legends", re.I)),
+    ("leagueoflegends", re.compile(r"league\s+of\s+legends", re.I)),
+    ("cs2", re.compile(r"counter[-\s]?strike|cs2|csgo", re.I)),
+    ("rainbow6", re.compile(r"rainbow\s+six|siege", re.I)),
 )
 
 

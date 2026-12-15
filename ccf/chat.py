@@ -38,9 +38,14 @@ OTHER_GAME_LEXICONS = {
     "eldenring": {"elden ring", "elden", "malenia", "radahn", "tarnished"},
     "skyrim": {"skyrim", "dragonborn", "whiterun", "skyrim"},
     "spiderman": {"spider man", "spider-man", "miles", "peter"},
-    "valorant": {"valorant", "ace", "clutch", "vandal"},
-    "minecraft": {"minecraft", "creeper", "diamond", "nether"},
-    "fortnite": {"fortnite", "victory royale", "builds"},
+    "valorant": {"valorant", "ace", "clutch", "vandal", "jett", "sova"},
+    "minecraft": {"minecraft", "creeper", "diamond", "nether", "enderman"},
+    "fortnite": {"fortnite", "victory royale", "builds", "storm"},
+    "callofduty": {"call of duty", "warzone", "black ops", "rebirth island"},
+    "apex": {"apex", "pathfinder", "wraith", "battle royale"},
+    "leagueoflegends": {"league of legends", "summoner", "baron", "dragon"},
+    "cs2": {"cs2", "csgo", "counter strike", "dust2", "mirage", "headshot"},
+    "rainbow6": {"rainbow six", "siege", "operator", "hostage"},
 }
 
 

@@ -483,11 +483,23 @@ def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
     return None
 
 
+GAME_LABELS = {
+    "gta5": "GTA 5", "rdr2": "Red Dead Redemption 2", "cyberpunk2077": "Cyberpunk 2077",
+    "eldenring": "Elden Ring", "skyrim": "Skyrim", "spiderman": "Spider-Man",
+    "valorant": "Valorant", "minecraft": "Minecraft", "fortnite": "Fortnite",
+    "callofduty": "Call of Duty", "apex": "Apex Legends",
+    "leagueoflegends": "League of Legends", "cs2": "Counter-Strike 2",
+    "rainbow6": "Rainbow Six Siege",
+}
+
+
 def _game_label(game: str) -> str:
     """Readable game name for a non-GTA title instead of the word 'Stream'."""
     key = str(game or "").strip().lower()
     if key in ("gta6", "gta"):
         return "GTA 6"
+    if key in GAME_LABELS:
+        return GAME_LABELS[key]
     if not key or key in ("none", "other"):
         return "Stream"
     try:

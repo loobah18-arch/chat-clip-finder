@@ -122,6 +122,46 @@ GAME_PROFILES = {
             re.I,
         ),
     },
+    "valorant": {
+        "label": "Valorant",
+        "ignore_other_labels": {"VALORANT"},
+        "markers": re.compile(r"\b(valorant|vandal|operator|jett|sova|ascent|bind|split|ace|clutch)\b", re.I),
+    },
+    "minecraft": {
+        "label": "Minecraft",
+        "ignore_other_labels": {"Minecraft"},
+        "markers": re.compile(r"\b(minecraft|creeper|enderman|nether|diamond|herobrine|village)\b", re.I),
+    },
+    "fortnite": {
+        "label": "Fortnite",
+        "ignore_other_labels": {"Fortnite"},
+        "markers": re.compile(r"\b(fortnite|victory\s+royale|battle\s+royale|storm|builds|stormy\s+circle)\b", re.I),
+    },
+    "callofduty": {
+        "label": "Call of Duty",
+        "ignore_other_labels": {"Call of Duty"},
+        "markers": re.compile(r"\b(call\s+of\s+duty|warzone|black\s+ops|modern\s+warfare|rebirth\s+island|verdansk)\b", re.I),
+    },
+    "apex": {
+        "label": "Apex Legends",
+        "ignore_other_labels": {"Apex Legends"},
+        "markers": re.compile(r"\b(apex|pathfinder|wraith|octane|battle\s+royale|legend)\b", re.I),
+    },
+    "leagueoflegends": {
+        "label": "League of Legends",
+        "ignore_other_labels": {"League of Legends"},
+        "markers": re.compile(r"\b(league\s+of\s+legends|summoner(?:'?s)?\s+rift|champion|baron|dragon|mid\s+lane)\b", re.I),
+    },
+    "cs2": {
+        "label": "Counter-Strike 2",
+        "ignore_other_labels": {"Counter-Strike"},
+        "markers": re.compile(r"\b(cs2|csgo|counter[-\s]?strike|dust2|mirage|nuke|inferno|headshot)\b", re.I),
+    },
+    "rainbow6": {
+        "label": "Rainbow Six Siege",
+        "ignore_other_labels": {"Rainbow Six"},
+        "markers": re.compile(r"\b(rainbow\s+six|siege|operator|objective|hostage|defuse|ash|doc)\b", re.I),
+    },
 }
 
 
@@ -138,6 +178,12 @@ def resolve_game_profile(expected_game: str = "gta6"):
         "eldenring": "eldenring",
         "skyrim": "skyrim", "elderscrollsv": "skyrim", "elderscrolls5": "skyrim",
         "spiderman": "spiderman", "spiderman2": "spiderman", "marvelsspiderman": "spiderman",
+        "valorant": "valorant", "minecraft": "minecraft", "fortnite": "fortnite",
+        "callofduty": "callofduty", "cod": "callofduty", "warzone": "callofduty",
+        "apex": "apex", "apexlegends": "apex",
+        "leagueoflegends": "leagueoflegends", "lol": "leagueoflegends",
+        "cs2": "cs2", "csgo": "cs2", "counterstrike": "cs2", "counterstrike2": "cs2",
+        "rainbowsix": "rainbow6", "rainbowsixsiege": "rainbow6", "siege": "rainbow6",
     }
     if not key:
         return GAME_PROFILES["gta6"]

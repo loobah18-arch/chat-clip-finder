@@ -80,11 +80,27 @@ class TestClassify(unittest.TestCase):
         self.assertIn("Minecraft", reason)
 
     def test_unknown_game_fails_closed_not_gta6(self):
-        ok, reason = classify("title: Valorant gameplay", "", expected_game="valorant")
+        ok, reason = classify("title: Chess tournament", "", expected_game="chess")
         self.assertFalse(ok)
         self.assertIn("unknown game", reason)
-        self.assertIsNone(resolve_game_profile("valorant"))
+        self.assertIsNone(resolve_game_profile("chess"))
         self.assertEqual(resolve_game_profile("")["label"], "GTA 6")
+
+    def test_expanded_verified_games(self):
+        for key, label, marker in (
+            ("valorant", "Valorant", "VALORANT ace"),
+            ("minecraft", "Minecraft", "Minecraft creeper"),
+            ("fortnite", "Fortnite", "Fortnite victory royale"),
+            ("callofduty", "Call of Duty", "Warzone win"),
+            ("apex", "Apex Legends", "Apex Legends ranked"),
+            ("leagueoflegends", "League of Legends", "League of Legends ranked"),
+            ("cs2", "Counter-Strike 2", "CS2 dust2"),
+            ("rainbow6", "Rainbow Six Siege", "Rainbow Six Siege objective"),
+        ):
+            profile = resolve_game_profile(key)
+            self.assertEqual(profile["label"], label)
+            ok, _ = classify(marker, "", expected_game=key)
+            self.assertTrue(ok, (key, marker))
 
 
 if __name__ == "__main__":

@@ -148,7 +148,8 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
 
     def test_other_gameplay_requires_a_verified_game_name(self):
         self.assertTrue(discover.is_other_game_gameplay("Cyberpunk 2077 hidden secrets", "Cyberpunk 2077"))
-        self.assertFalse(discover.is_other_game_gameplay("Valorant ranked grind", "Valorant"))
+        self.assertTrue(discover.is_other_game_gameplay("Valorant ranked grind", "VALORANT"))
+        self.assertTrue(discover.is_other_game_gameplay("Minecraft build battle", "Minecraft"))
         self.assertFalse(discover.is_other_game_gameplay("just hanging out with chat", "Just Chatting"))
 
     def test_youtube_bot_block_stops_viceprint_without_substitute(self):

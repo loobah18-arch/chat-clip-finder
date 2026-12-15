@@ -166,6 +166,31 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertEqual(posts, [])
         self.assertEqual(fb.call_count, 0)  # never substitute a different kind of clip
 
+    def test_no_webcam_failure_is_retried_by_gameplay_fallback(self):
+        cand = {"id": "tw:no-cam", "url": "https://twitch.tv/videos/1234",
+                "title": "GTA 6 gameplay", "channel": "Shroud", "platform": "twitch",
+                "duration": 4000, "live_status": "was_live", "views": 10000,
+                "views_known": True, "gameplay_hint": True, "followed": True, "category": "Grand Theft Auto VI"}
+
+        class Proc:
+            stdout = iter(["no webcam found\n"])
+            def wait(self): return 3
+
+        with tempfile.TemporaryDirectory() as td, \
+                patch("auto_clips.load_state", return_value={}), \
+                patch("auto_clips._load_upload_history", return_value=[]), \
+                patch("auto_clips.save_state"), \
+                patch("auto_clips.sources.find_cookies", return_value=None), \
+                patch("auto_clips.discover.discover", return_value=([cand], [cand])), \
+                patch("auto_clips.stream_clip_command", return_value=["cmd"]), \
+                patch("auto_clips.subprocess.Popen", return_value=Proc()), \
+                patch("auto_clips.produce_streamer_fallback", return_value=[]) as fb:
+            code = auto_clips.main(["--game", "gta6", "--mode", "stream", "--out", str(Path(td) / "clips")])
+        self.assertEqual(code, auto_clips.EXIT_NO_CLIPS)
+        self.assertGreaterEqual(fb.call_count, 1)
+        for call in fb.call_args_list:
+            self.assertNotIn("tw:no-cam", call.args[2])  # no-cam pass can retry that VOD
+
     def test_stream_clip_command_uses_facecam_stack_layout(self):
         cmd = auto_clips.stream_clip_command(
             {"id": "tw:1", "url": "https://twitch.tv/videos/1", "channel": "Shroud", "platform": "twitch"},

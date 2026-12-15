@@ -618,12 +618,10 @@ def main(argv=None):
         return 0
 
     all_posts, done = [], 0
-    attempted_ids = set()
     if picks:
         candidates = ranked if ranked else picks
         yt_fail_streak = 0
         for n, c in enumerate(candidates, 1):
-            attempted_ids.add(c["id"])
             if done >= a.count:
                 break
             if yt_fail_streak >= 2 and c.get("platform") == "youtube":
@@ -667,7 +665,10 @@ def main(argv=None):
     if not all_posts:
         # Last resort, never skip a day: fresh Twitch streamer clips (no Viceprint).
         print("\n⚠️ Still nothing; forcing a Twitch streamer clip so today still has a Short...", flush=True)
-        fallback_seen = _seen_success_ids(state) | attempted_ids
+        # Do NOT block the no-facecam retry with IDs that only failed the
+        # webcam requirement. Successes/uploads stay blocked; failed attempts
+        # must be available to the gameplay-layout pass.
+        fallback_seen = _seen_success_ids(state)
         all_posts = produce_streamer_fallback(
             out_root / "01_streamer_fallback", state, fallback_seen,
             game=a.game, count=a.count, top=a.top, min_views=a.min_views,

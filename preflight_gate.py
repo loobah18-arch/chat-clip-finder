@@ -72,6 +72,7 @@ def decide(
     youtube_client=None,
     state_file=None,
     slot_at=None,
+    project_to=None,
 ) -> dict:
     """Pure decision function (no sleeping, no side effects) for testability."""
     now = now or datetime.now(timezone.utc)
@@ -109,6 +110,10 @@ def decide(
     eff_elapsed = elapsed_hours
     if horizon is not None and now < horizon:
         eff_elapsed = elapsed_hours + (horizon - now).total_seconds() / 3600.0
+    # Render starts ahead of the due time; judge the spacing floor at the
+    # moment the Short will actually be published.
+    if project_to is not None and now < project_to:
+        eff_elapsed = max(eff_elapsed, elapsed_hours + (project_to - now).total_seconds() / 3600.0)
     gate = CandleGate(state_file=Path(state_file)) if state_file else CandleGate()
     spacing = gate.evaluate_upload_spacing(
         eff_elapsed, min_spacing_hours, max_inline_wait_hours
@@ -175,9 +180,17 @@ def main() -> int:
             yt_client = youtube_client()
         except Exception as exc:
             print(f"⚠️ Skipping live Layer 1/2 check ({exc}); evaluating Layer 0 history only.", flush=True)
-        # The due-time catalogue decides when to publish; no slot projection.
+        # The due-time catalogue decides when to publish; render starts early,
+        # so the spacing floor is judged at the due time.
+        project_to = None
         try:
-            result = decide(youtube_client=yt_client, max_inline_wait_hours=max_inline)
+            import upload_catalogue
+            project_to = upload_catalogue.due_at()
+        except Exception as exc:
+            print(f"⚠️ due time unavailable ({exc}); judging spacing now", flush=True)
+        try:
+            result = decide(youtube_client=yt_client, max_inline_wait_hours=max_inline,
+                            project_to=project_to)
         except Exception as exc:  # belt-and-braces fail-open
             result = {"proceed": True, "sleep_seconds": 0, "elapsed_hours": None,
                       "last_video_id": None, "remaining_seconds": 0, "due_at": "", "next_cron": "0 * * * *",

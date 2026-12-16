@@ -179,10 +179,9 @@ class TestYearOfDailySlots(unittest.TestCase):
         self.assertEqual(len(uploads), 730)
 
     def test_floor_survives_the_spring_forward_gap(self):
-        # Strict 24h floor: on spring-forward day the slot is only 23h after the
-        # previous slot upload, so that day's upload happens once 24h clears
-        # (slot+1h, inside the catch-up window) instead of at the slot.
-        self.assertEqual(MIN_UPLOAD_SPACING_HOURS, 24.0)
+        # 23h floor (strict 24h dropped 2026-12-16): a locked daily slot on
+        # spring-forward day is exactly 23h after the previous one and clears.
+        self.assertEqual(MIN_UPLOAD_SPACING_HOURS, 23.0)
         # and it still blocks a second upload the same day
         self.assertGreater(MIN_UPLOAD_SPACING_HOURS, 12.0)
 
@@ -444,7 +443,9 @@ class TestWorkflowSchedule(unittest.TestCase):
         crons = [c["cron"] for c in self.on["schedule"]]
         self.assertEqual(crons, [f"{','.join(str(m) for m in CHECK_MINUTES)} * * * *"])
         self.assertNotIn("upload_slot.py cron", self.text)
-        self.assertIn("python3 upload_catalogue.py due --catalogue upload_catalogue.json", self.text)
+        self.assertIn("python3 upload_catalogue.py due --lead-minutes 90 --catalogue upload_catalogue.json", self.text)
+        self.assertIn("python3 upload_catalogue.py wait", self.text)
+        self.assertIn("python3 upload_catalogue.py sample-views", self.text)
         self.assertNotIn("python3 upload_slot.py clock", self.text)
         # No job waits for a fixed slot any more.
         self.assertNotIn("--wait-for-slot", self.text)

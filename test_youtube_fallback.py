@@ -202,7 +202,7 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertFalse((Path(td) / "clips" / "posts.json").exists())
         self.assertGreaterEqual(fb.call_count, 1)
 
-    def test_no_webcam_failure_is_retried_by_gameplay_fallback(self):
+    def test_no_webcam_vod_is_not_retried_and_no_gameplay_only_pass(self):
         cand = {"id": "tw:no-cam", "url": "https://twitch.tv/videos/1234",
                 "title": "GTA 6 gameplay", "channel": "Shroud", "platform": "twitch",
                 "duration": 4000, "live_status": "was_live", "views": 10000,
@@ -225,7 +225,25 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertEqual(code, auto_clips.EXIT_NO_CLIPS)
         self.assertGreaterEqual(fb.call_count, 1)
         for call in fb.call_args_list:
-            self.assertNotIn("tw:no-cam", call.args[2])  # no-cam pass can retry that VOD
+            # the VOD that just failed is not tried again this run ...
+            self.assertIn("tw:no-cam", call.args[2])
+            # ... and the gameplay-only (no facecam) layout is never used
+            self.assertTrue(call.kwargs.get("require_cam", True))
+
+    def test_stream_clip_command_skips_the_intro_screen(self):
+        cmd = auto_clips.stream_clip_command(
+            {"id": "tw:1", "url": "https://twitch.tv/videos/1", "channel": "Shroud", "platform": "twitch"},
+            Path("clips/01"), "gta6", 1, "small", None, None, "TwitchDownloaderCLI", require_cam=True,
+        )
+        self.assertEqual(cmd[cmd.index("--skip-start") + 1], "600")
+
+    def test_untagged_history_does_not_force_every_turn_to_other(self):
+        hist = [{"title": "When GTA 6 Physics Decide to Humble You"}, {"title": "Jynxzi: Wait For It..."}]
+        with patch("auto_clips._load_upload_history", return_value=hist):
+            self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
+        hist.append({"title": "x", "game": "gta6"})
+        with patch("auto_clips._load_upload_history", return_value=hist):
+            self.assertEqual(auto_clips.resolve_game("auto"), "other")
 
     def test_stream_clip_command_uses_facecam_stack_layout(self):
         cmd = auto_clips.stream_clip_command(
@@ -245,6 +263,26 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         )
         self.assertIn("--emotes", other)  # other games: only real reactions count
         self.assertEqual(other[other.index("--game") + 1], "cyberpunk2077")
+
+
+class TestStreamerGameVods(unittest.TestCase):
+    def test_clips_name_the_game_of_each_vod(self):
+        from ccf import discover
+        def fake(path, token, cid):
+            if path.startswith("users?"):
+                return {"data": [{"id": "1"}]}
+            if path.startswith("clips?"):
+                return {"data": [{"video_id": "v1", "game_id": "g1", "view_count": 900},
+                                 {"video_id": "v2", "game_id": "g2", "view_count": 50}]}
+            if path.startswith("games?"):
+                return {"data": [{"id": "g1", "name": "VALORANT"}, {"id": "g2", "name": "Just Chatting"}]}
+            if path.startswith("videos?"):
+                return {"data": [{"id": "v1", "type": "archive", "title": "ranked grind", "user_login": "tenz"}]}
+            return {"data": []}
+        with patch.object(discover, "_twitch_get", side_effect=fake):
+            vods = discover._streamer_game_vods("t", "c", ["tenz"])
+        self.assertEqual([(v["id"], v["game_name"]) for v in vods], [("v1", "VALORANT")])
+        self.assertTrue(discover.is_other_game_gameplay(vods[0]["title"], vods[0]["game_name"]))
 
 
 if __name__ == "__main__":

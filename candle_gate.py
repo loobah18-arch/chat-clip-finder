@@ -39,10 +39,10 @@ NEAR_THRESHOLD_VIEWS = int(EARLY_VIEWS_THRESHOLD * NEAR_THRESHOLD_PERCENT)
 TIMER_DELAY_SECONDS = 3600     # 1 hour recheck timer
 
 # Layer 0 Constants: Minimum Upload Spacing Guard
-# Strict 24h floor (owner decision): never two uploads within 24h. Rendering
-# may start before the floor clears when it will clear by slot time
-# (preflight projection); the upload itself is always gated on the real 24h.
-MIN_UPLOAD_SPACING_HOURS = 24.0
+# 23h floor (owner decision 2026-12-16: the strict 24h rule is dropped so a
+# locked daily slot is never lost to a few minutes of runner jitter). The
+# 30-minute best-time scan normally spaces uploads 24h30m apart anyway.
+MIN_UPLOAD_SPACING_HOURS = 23.0
 INLINE_SPACING_WAIT_HOURS = 2.0  # at upload, wait inline at most this long for the 24h floor
 
 

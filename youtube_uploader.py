@@ -72,7 +72,7 @@ build_youtube_client = youtube_client
 
 
 def record_upload(video_id, title, video_path, privacy, source_url="", status="uploaded", mode="", layout="",
-                  catalogue_path=None):
+                  catalogue_path=None, game=""):
     try:
         records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
     except Exception:
@@ -80,7 +80,7 @@ def record_upload(video_id, title, video_path, privacy, source_url="", status="u
     records.append({
         "video_id": video_id, "title": title, "url": f"https://youtube.com/shorts/{video_id}",
         "source_url": source_url, "video_path": str(video_path), "privacy": privacy,
-        "mode": mode, "layout": layout,
+        "mode": mode, "layout": layout, "game": game or "",
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "status": status,
     })
     _tmp = HISTORY_FILE.with_name(f"{HISTORY_FILE.name}.{os.getpid()}.tmp")
@@ -89,7 +89,7 @@ def record_upload(video_id, title, video_path, privacy, source_url="", status="u
     try:
         import upload_catalogue
         kw = {"path": catalogue_path} if catalogue_path is not None else {}
-        upload_catalogue.record_upload(video_id, title, published_at=None, **kw)
+        upload_catalogue.record_upload(video_id, title, published_at=None, game=game or "", **kw)
     except Exception as e:
         print(f"⚠️ upload catalogue not updated ({e})", flush=True)
 
@@ -137,7 +137,8 @@ def check_candle_gate(force=False, client=None, auto_timer=True, gate=None, slee
                 pass
             return True, f"Could not reach YouTube for the gate ({e}); Layer 0 local clearance granted"
     result = gate.evaluate_live_channel(client)
-    _record_best_time_sample(result)
+    # 24h views for the best-time finder are sampled by the cheap preflight
+    # check (upload_catalogue.py sample-views) at ~24h, not here at upload time.
     ev = result.get("candle_evaluation", {})
     if not ev:
         return result.get("can_upload", True), result.get("reason", "Clearance granted.")
@@ -312,6 +313,7 @@ def main():
                     p.get("source_url", ""),
                     mode=p.get("mode", ""),
                     layout=p.get("layout", ""),
+                    game=p.get("game", ""),
                 )
                 uploaded += 1
             except Exception as e:  # try the next clip if one fails

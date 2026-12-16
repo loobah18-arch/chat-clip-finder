@@ -11,13 +11,17 @@ Automated **Twitch-only** stream clipper. It finds high-reaction moments from **
 - **No extra background music added by the repo** (original clip audio is kept).
 - Runs on schedule in GitHub Actions and can be run manually.
 - Uploads to YouTube only when upload is enabled and YouTube OAuth secrets are valid.
-- Safety gates stay on: fixed 1:00 PM ET slot window, spacing/same-day guards, candle gate.
-- **Best upload time (self-tuning)**: passive tuner added (`upload_time_tuner.py`). It keeps the normal fixed 1:00 PM ET slot by default and only changes the slot when confidently locked with enough evidence; any error / not enough data / `DISABLE_BEST_UPLOAD_TIME=true` => default slot (so regular uploads are not disturbed).
+- Safety gates stay on: 23h minimum spacing (strict 24h dropped), Candle Gate Layer 1/2, quality gate (no silent / cam-less / intro-screen clips).
+- **Best-time finder**: each upload aims at a target slot (New York half-hour). While scanning, the target is the previous target + 30 minutes, so a late cron or slow render cannot push the chain later. Rendering starts 90 min before the slot and the Short is held until the slot. The preflight reads each upload's views at 24h (scaled back to 24h if read late). Uploads with 2,000+ views at 24h (the Candle Gate Layer 1 trigger) are marked. When all 48 slots are covered, the best marked slot is locked. A locked-slot upload under 1,500 views at 24h restarts the scan. State: `upload_catalogue.json` + `upload_time_tuner.json`.
+- **Other games**: the saved streamers' own Twitch clips (last 14 days) name the game of each VOD; only verified real games count. If no proper other-game clip is found, it tries GTA 6 streams. The gameplay-only layout is never used.
+- Manual "Run workflow" does not upload unless you tick `upload_to_youtube`.
+- For on-time uploads, set up the external trigger: see `EXTERNAL_TRIGGER.md`.
 
 ## Workflow
 - Workflow: `.github/workflows/auto_clip.yml`
 - Manual run: Actions → **Auto-Clip Top Game Streams** → Run workflow
-  - `upload_to_youtube`: set `true` to publish (default false)
+  - `upload_to_youtube`: set `true` to publish right now (default false)
+  - `slot_run`: behave exactly like a scheduled tick (for the external trigger)
   - `list_only`: `true` to only list candidates (no render)
 
 ## Required secrets (for real runs/uploads)
@@ -28,6 +32,7 @@ Automated **Twitch-only** stream clipper. It finds high-reaction moments from **
 | `CLIENT_ID` | YouTube OAuth client ID (upload) |
 | `CLIENT_SECRET` | YouTube OAuth client secret (upload) |
 | `REFRESH_TOKEN` | YouTube OAuth refresh token (upload) |
+| `GROQ_API_KEY` | Groq key for clip-specific titles (without it titles fall back to templates) |
 
 Optional: `YOUTUBE_PROXY`, repo vars like `AUTO_UPLOAD`/privacy as configured in workflow.
 

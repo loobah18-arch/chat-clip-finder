@@ -116,5 +116,17 @@
     "layout": "stack",
     "timestamp": "2026-12-14T20:02:17Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "TT7XZcp__j4",
+    "title": "Jynxzi: Wait For It... 🔥",
+    "url": "https://youtube.com/shorts/TT7XZcp__j4",
+    "source_url": "https://www.twitch.tv/videos/2948173299",
+    "video_path": "clips/01_streamer_fallback_nocam/fallback_01_tw_2948173299/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "gameplay",
+    "timestamp": "2026-12-16T07:30:57Z",
+    "status": "uploaded"
   }
 ]

@@ -56,7 +56,9 @@ class TestUploaderGate(unittest.TestCase):
             res = decide(history_path=yu.HISTORY_FILE)
             self.assertFalse(res["proceed"])  # just uploaded -> next run is skipped
 
-    def test_candle_check_feeds_24h_views_to_catalogue(self):
+    def test_candle_check_no_longer_samples_views(self):
+        # 24h views are sampled by the preflight at ~24h (upload_catalogue.py
+        # sample-views), not at upload time, which could be 35h later.
         from unittest.mock import patch
         gate = FakeGate([{"can_upload": True, "active_layer": "All Layers Cleared", "recommendation": "go"}])
         orig = gate.evaluate_live_channel
@@ -68,7 +70,7 @@ class TestUploaderGate(unittest.TestCase):
         with patch("upload_catalogue.record_views") as rec:
             ok, _ = yu.check_candle_gate(client=object(), gate=gate, auto_timer=False)
         self.assertTrue(ok)
-        rec.assert_called_once_with("prev1", 5000)
+        rec.assert_not_called()
 
     def test_local_layer0_enforced_when_youtube_api_unreachable(self):
         from unittest.mock import patch

@@ -1,16 +1,19 @@
 name: Auto-Clip Top Game Streams
 
-# One proper Short per upload cycle. The due time lives in upload_catalogue.json:
-# while the best-time finder is scanning, each upload is 24h30m after the real
-# publish time of the previous one (a 30-minute step). Once the finder locks a
-# New York time, uploads are due at that time instead. GitHub runs cheap checks
-# every 10 minutes all day; a check exits in seconds until the catalogue says
-# the upload is due. No fixed window, no job that sleeps for hours.
-# "Run workflow" runs it any time.
+# One proper Short per upload cycle. The next upload aims at a *target slot*
+# (New York half-hour) kept in upload_catalogue.json: while the best-time
+# finder scans, each target is the previous target + 30 min, so a late cron
+# or slow render can no longer push the whole chain later. Once the finder
+# locks a slot, every upload aims at it. Rendering starts 90 min before the
+# slot and the finished Short is held until the slot, then published.
+#
+# GitHub drops most frequent cron ticks (it really fired ~2x/day in Dec 2026),
+# so also point an external trigger (cron-job.org, every 10-15 min) at
+# workflow_dispatch with slot_run=true -- see EXTERNAL_TRIGGER.md. A slot_run
+# behaves exactly like a scheduled tick.
 on:
-  # Cheap checks all day: a run only starts work when upload_catalogue.json
-  # says the next upload is due (actual publish time + 24h30m, or the locked
-  # best-time slot). No fixed window, no job that sleeps for hours.
+  # Cheap checks all day: a tick only starts work from 90 min before the
+  # target slot in upload_catalogue.json. No fixed window.
   schedule:
     - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
@@ -41,9 +44,9 @@ on:
         type: boolean
         default: false
       upload_to_youtube:
-        description: 'Upload the best Short to YouTube (Candle Gate still protects the channel)'
+        description: 'Upload right now, outside the schedule (off by default so a test run cannot break the best-time scan)'
         type: boolean
-        default: true
+        default: false
       force_upload:
         description: 'Skip the Candle Gate protection layers (not recommended)'
         type: boolean
@@ -53,7 +56,7 @@ on:
         type: boolean
         default: false
       slot_run:
-        description: 'Run exactly like a scheduled run (clock window, gate, 1 PM ET slot wait; repo vars, other inputs ignored)'
+        description: 'Run exactly like a scheduled tick (due-time check, safety layers, slot wait; repo vars, other inputs ignored). Use this for the external trigger.'
         type: boolean
         default: false
       privacy:
@@ -75,6 +78,8 @@ jobs:
     # external backup dispatcher think an upload was already in progress, so it
     # skipped the whole day.
     timeout-minutes: 10
+    permissions:
+      contents: write   # saves the 24h view samples (upload_catalogue.json, upload_time_tuner.json)
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
       state: ${{ steps.due.outputs.state }}
@@ -100,14 +105,46 @@ jobs:
             echo "⚠️ could not refresh state from origin; using the checkout copy"
           fi
 
+      - name: Any upload waiting for its 24h view count?
+        id: views
+        run: |
+          python3 - <<'PY'
+          import os, upload_catalogue as uc
+          n = len(uc.views_due())
+          print(f"📊 {n} upload(s) waiting for a 24h view count")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"pending={'true' if n else 'false'}\n")
+          PY
+
+      - name: Record 24h views for the best-time finder
+        if: steps.views.outputs.pending == 'true'
+        env:
+          CLIENT_ID: ${{ secrets.CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN || secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          python3 -m pip install --quiet requests google-api-python-client google-auth
+          python3 upload_catalogue.py sample-views
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TMP=$(mktemp -d); cp upload_catalogue.json upload_time_tuner.json "$TMP"/ 2>/dev/null || true
+          git fetch -q origin "${{ github.ref_name }}" && git reset -q --hard FETCH_HEAD
+          for f in upload_catalogue.json upload_time_tuner.json; do
+            if [ -f "$TMP/$f" ]; then cp "$TMP/$f" "$f"; git add "$f"; fi
+          done
+          if git diff --cached --quiet; then echo "No view samples to save"; exit 0; fi
+          git commit -q -m "📊 24h view sample [skip ci]"
+          git push -q origin HEAD:"${{ github.ref_name }}" || echo "::warning::sample push failed (next tick retries)"
+
       - name: Is the next upload due?
         id: due
         run: |
-          # Manual runs always proceed; scheduled checks only proceed when
-          # the catalogue says the 24h30m (or locked-slot) due time arrived.
-          if [ "${{ github.event_name }}" != "schedule" ]; then
+          # Plain manual runs proceed (they render; uploading is opt-in).
+          # Scheduled ticks and slot_run dispatches (the external trigger)
+          # proceed from 90 min before the target slot.
+          if [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.slot_run }}" != "true" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"; echo "state=manual" >> "$GITHUB_OUTPUT"; exit 0; fi
-          python3 upload_catalogue.py due --catalogue upload_catalogue.json
+          python3 upload_catalogue.py due --lead-minutes 90 --catalogue upload_catalogue.json
 
       - name: Install lightweight gate dependencies
         # only when this check will actually evaluate the gate; early checks stay seconds-long
@@ -117,7 +154,7 @@ jobs:
       - name: Live Layer 1/2 safety check (Zero-Sleep)
         id: gate
         env:
-          # manual "Run workflow" clicks always proceed; scheduled runs (and slot_run / legacy timer) check all safety layers
+          # manual "Run workflow" clicks always proceed; scheduled ticks and slot_run dispatches check all safety layers
           PREFLIGHT_BYPASS: ${{ github.event_name != 'schedule' && !inputs.from_timer && !inputs.slot_run }}
           PREFLIGHT_ZERO_SLEEP: '1'
           CLIENT_ID: ${{ secrets.CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
@@ -131,8 +168,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.proceed == 'true'
     runs-on: ubuntu-latest
-    # The 24h floor can leave this job waiting ~3h30m (render + slot wait +
-    # inline spacing wait). 240m left too little headroom on a slow render;
+    # Render starts 90 min before the slot, then the Short waits for it.
     # 360m is GitHub-hosted runners' hard maximum.
     timeout-minutes: 360
     permissions:
@@ -166,6 +202,15 @@ jobs:
           done
 
       - uses: actions/checkout@v4
+
+      - name: Refresh state from the branch tip
+        # preflight may have just saved a 24h view sample; start from it
+        run: |
+          if git fetch -q --depth=1 origin "${{ github.ref_name }}"; then
+            for f in state/processed.json upload_history.json upload_time_tuner.json upload_catalogue.json candle_gate_state.json; do
+              git checkout FETCH_HEAD -- "$f" 2>/dev/null || true
+            done
+          fi
 
       - uses: actions/setup-python@v5
         with:
@@ -390,7 +435,9 @@ jobs:
           EXTRA=()
           [ "$FORCE_UPLOAD" = "true" ] && EXTRA+=(--force)
           RC=0
-          # Due time already passed: publish now. No slot wait, no long sleep.
+          # Scheduled ticks / slot_run: rendering started up to 90 min early,
+          # so hold the finished Short until its target slot.
+          if [ "$SLOT_RUN" = "true" ]; then python3 upload_catalogue.py wait --max-wait 9000; fi
           python3 youtube_uploader.py --posts clips/posts.json --max 1 --privacy "$PRIVACY" "${EXTRA[@]}" || RC=$?
           if [ "$RC" -eq 2 ]; then echo "⏸️ Upload deferred by the Candle Gate."
           elif [ "$RC" -ne 0 ]; then exit $RC; fi
@@ -400,12 +447,20 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # per-file add: one missing file must not abort staging the rest
-          # (a single git add with a missing pathspec stages NOTHING)
-          for f in state/processed.json upload_history.json upload_time_tuner.json upload_catalogue.json candle_gate_state.json; do
-            git add "$f" 2>/dev/null || true
+          # Copy the state files aside, move onto the branch tip, put them back.
+          # (This job started from the tip's state, so nothing newer is lost;
+          # a JSON rebase conflict used to drop the save silently.)
+          FILES="state/processed.json upload_history.json upload_time_tuner.json upload_catalogue.json candle_gate_state.json"
+          TMP=$(mktemp -d)
+          for f in $FILES; do [ -f "$f" ] && mkdir -p "$TMP/$(dirname "$f")" && cp "$f" "$TMP/$f"; done
+          for attempt in 1 2 3; do
+            git fetch -q origin "${{ github.ref_name }}" || true
+            git reset -q --hard FETCH_HEAD
+            for f in $FILES; do [ -f "$TMP/$f" ] && mkdir -p "$(dirname "$f")" && cp "$TMP/$f" "$f" && git add "$f"; done
+            if git diff --cached --quiet; then echo "No state changes"; exit 0; fi
+            git commit -q -m "🤖 auto-clip state [skip ci]"
+            if git push -q origin HEAD:"${{ github.ref_name }}"; then echo "State saved"; exit 0; fi
+            echo "push raced, retrying ($attempt)"; sleep 5
           done
-          if git diff --cached --quiet; then echo "No state changes"; exit 0; fi
-          git commit -q -m "🤖 auto-clip state [skip ci]"
-          git checkout -- . 2>/dev/null || true
-          git pull --rebase -q && git push -q || echo "state push failed (will re-check next run)"
+          echo "::error title=State not saved::upload_catalogue.json could not be pushed; the next upload time may be wrong."
+          exit 1

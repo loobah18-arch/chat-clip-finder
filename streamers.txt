@@ -1,4 +1,5 @@
 # Creators to always check (one per line). Their new GTA 6 / game streams get picked first.
+# Only these streamers are clipped. English-speaking, facecam, big chat.
 # YouTube: the @handle.   Twitch: twitch:login
 twitch:ohnepixel
 twitch:zarbex
@@ -7,6 +8,19 @@ twitch:tarik
 twitch:jynxzi
 twitch:shroud
 twitch:s0m
+twitch:xqc
+twitch:summit1g
+twitch:caseoh_
+twitch:timthetatman
+twitch:nickmercs
+twitch:lirik
+twitch:moistcr1tikal
+twitch:stableronaldo
+twitch:lacy
+twitch:sketch
+twitch:tenz
+twitch:clix
+twitch:cohhcarnage
 @TmarTn2
 @DattraxPlays
 @TypicalGamer

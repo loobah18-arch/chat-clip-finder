@@ -357,6 +357,14 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                         vc["_cat_verified"] = True
                         vids.append(vc)
                         seen_tw.add(str(v.get("id")))
+            # Streamer-first: the saved streamers' own Twitch clips from the
+            # last 14 days name the game and the VOD each clip came from.
+            # The category top-100 list alone found only one VOD on 16 Dec.
+            for v in _streamer_game_vods(token, cid, logins):
+                if str(v.get("id")) in seen_tw:
+                    continue
+                vids.append(v)
+                seen_tw.add(str(v.get("id")))
         else:
             # GTA 6: the saved streamers' recent VODs plus the category list.
             for login in logins:
@@ -382,6 +390,59 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                     "category": v.get("game_name") or "",
                     "language": (v.get("language") or "").lower(),
                     "followed": v.get("user_login", "").lower() in {l.lower() for l in logins}})
+    return out
+
+
+_VERIFIED_LOWER = {c.lower() for c in VERIFIED_GAME_CATEGORIES}
+
+
+def _streamer_game_vods(token, cid, logins, days=14):
+    """VODs of the saved streamers playing a verified non-GTA-6 game, found
+    through their recent Twitch clips (each clip carries game_id + video_id)."""
+    import datetime as _dt
+    since = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    vod_game, game_names = {}, {}
+    for login in logins:
+        try:
+            u = _twitch_get("users?login=" + urllib.parse.quote(login), token, cid).get("data") or []
+            if not u:
+                continue
+            clips = _twitch_get(f"clips?broadcaster_id={u[0]['id']}&started_at={urllib.parse.quote(since)}&first=50",
+                                token, cid).get("data") or []
+        except Exception:
+            continue
+        for cl in clips:
+            vid, gid = str(cl.get("video_id") or ""), str(cl.get("game_id") or "")
+            if vid and gid:
+                vod_game.setdefault(vid, {})
+                vod_game[vid][gid] = vod_game[vid].get(gid, 0) + int(cl.get("view_count") or 0)
+    gids = sorted({g for d in vod_game.values() for g in d})
+    for i in range(0, len(gids), 100):
+        try:
+            q = "&".join("id=" + g for g in gids[i:i + 100])
+            for g in _twitch_get("games?" + q, token, cid).get("data") or []:
+                game_names[str(g["id"])] = g.get("name", "")
+        except Exception:
+            pass
+    keep = {}
+    for vid, d in vod_game.items():
+        gid = max(d, key=d.get)  # the game the VOD's clips were mostly in
+        name = game_names.get(gid, "")
+        if name.lower() in _VERIFIED_LOWER:
+            keep[vid] = name
+    out, ids = [], list(keep)
+    for i in range(0, len(ids), 100):
+        try:
+            q = "&".join("id=" + v for v in ids[i:i + 100])
+            for v in _twitch_get("videos?" + q, token, cid).get("data") or []:
+                if v.get("type") != "archive":
+                    continue
+                vc = dict(v)
+                vc["game_name"] = keep.get(str(v.get("id")), "")
+                vc["_cat_verified"] = True
+                out.append(vc)
+        except Exception:
+            pass
     return out
 
 

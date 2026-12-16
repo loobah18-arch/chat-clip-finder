@@ -73,8 +73,12 @@ def resolve_game(requested: str, history_path: Path = Path("upload_history.json"
         return requested
     records = _load_upload_history(history_path)
     def is_gta(rec):
-        g = str(rec.get("game") or rec.get("game_name") or "gta6").lower()
-        return g in ("gta6", "gta 6", "grand theft auto vi", "grand theft auto 6")
+        g = str(rec.get("game") or rec.get("game_name") or "").lower()
+        if g:
+            return g in ("gta6", "gta 6", "grand theft auto vi", "grand theft auto 6")
+        # Older history has no game field: read it from the title. (Defaulting
+        # every untagged upload to GTA 6 made every turn an 'other' turn.)
+        return bool(re.search(r"gta\s?6|gta\s?vi|vice\s+city|lucia|leonida", str(rec.get("title", "")), re.I))
     gta = sum(1 for r in records if is_gta(r))
     other = sum(1 for r in records if not is_gta(r))
     # keep ~50/50
@@ -185,7 +189,10 @@ def stream_clip_command(c: Dict[str, Any], sub: Path, game: str, top: int, whisp
            "--game", ("gta6" if game == "gta6" else c.get("game") or "none"), "--top", str(top),
            "--out", str(sub), "--credit", c["channel"] or "", "--layout", "stack",
            "--chat-delay", "4.0", "--before", "34", "--after", "18",
-           "--whisper-model", whisper_model]
+           "--whisper-model", whisper_model,
+           # Never clip the "starting soon" / intro screen: the 16 Dec Short
+           # came from 1:32-2:24 of a VOD (silent, no facecam).
+           "--skip-start", "600"]
     # GTA 6 keeps the original chat-spike recipe that made the good clips.
     # Other games score only real reactions so random chatter cannot become
     # a spike (that is how the chess/OBS Short was chosen).
@@ -291,6 +298,7 @@ def produce_streamer_fallback(out_dir: Path, state: Dict[str, Any], seen_ids: se
                 post["source_url"] = c["url"]
                 post["source_title"] = c.get("title", "")
                 post["mode"] = "stream"
+                post["game"] = "gta6" if str(game).lower() == "gta6" else (c.get("game") or "other")
             posts += new
         else:
             why = "low quality" if rc == 0 else f"exit {rc}"
@@ -621,6 +629,7 @@ def main(argv=None):
         return 0
 
     all_posts, done = [], 0
+    attempted = set()  # VODs already tried this run are not retried by the fallback
     if picks:
         candidates = ranked if ranked else picks
         yt_fail_streak = 0
@@ -629,6 +638,7 @@ def main(argv=None):
                 break
             if yt_fail_streak >= 2 and c.get("platform") == "youtube":
                 continue
+            attempted.add(c["id"])
             sub = out_root / f"{done + 1:02d}_{c['id'].replace(':', '_')}"
             print(f"\n🎬 [Short {done + 1}/{a.count} - Candidate {n}/{len(candidates)}] {c['channel']} | {c['title']}\n   {c['url']}", flush=True)
             cmd = stream_clip_command(c, sub, a.game, a.top, a.whisper_model,
@@ -655,6 +665,7 @@ def main(argv=None):
                     post["source_url"] = c["url"]
                     post["source_title"] = c["title"]
                     post["mode"] = "stream"
+                    post["game"] = "gta6" if str(a.game).lower() == "gta6" else (c.get("game") or "other")
                 all_posts += new
                 done += 1
             else:
@@ -672,22 +683,23 @@ def main(argv=None):
     if not all_posts:
         # Last resort, never skip a day: fresh Twitch streamer clips (no Viceprint).
         print("\n⚠️ Still nothing; forcing a Twitch streamer clip so today still has a Short...", flush=True)
-        # Do NOT block the no-facecam retry with IDs that only failed the
-        # webcam requirement. Successes/uploads stay blocked; failed attempts
-        # must be available to the gameplay-layout pass.
-        fallback_seen = _seen_success_ids(state)
+        fallback_seen = _seen_success_ids(state) | attempted
         all_posts = produce_streamer_fallback(
             out_root / "01_streamer_fallback", state, fallback_seen,
             game=a.game, count=a.count, top=a.top, min_views=a.min_views,
             cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
             tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
         )
-        if not all_posts:
+        if not all_posts and str(a.game).lower() != "gta6":
+            # No facecam-stack clip from another game today: try GTA 6 streams
+            # (still facecam + gameplay). The gameplay-only layout is never
+            # used -- it produced the silent, cam-less 16 Dec Short.
+            print("\n⚠️ No proper other-game clip; trying GTA 6 streams (facecam layout).", flush=True)
             all_posts = produce_streamer_fallback(
-                out_root / "01_streamer_fallback_nocam", state, fallback_seen,
-                game=a.game, count=a.count, top=a.top, min_views=a.min_views,
+                out_root / "02_streamer_fallback_gta6", state, _seen_success_ids(state) | attempted,
+                game="gta6", count=a.count, top=a.top, min_views=a.min_views,
                 cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
-                tdl=a.tdl, streamers_file=a.streamers, require_cam=False, passthru=passthru,
+                tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
             )
 
     if not all_posts:

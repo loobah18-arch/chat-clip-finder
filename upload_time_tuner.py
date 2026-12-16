@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -85,7 +86,8 @@ def record_observation(entry: Dict[str, Any], path: Path = DEFAULT_STATE) -> Dic
     if isinstance(views, bool) or not isinstance(views, (int, float)):
         return state
     views = float(views)
-    key = _slot_key(dt)
+    slot = str(entry.get("slot") or "")
+    key = slot if re.fullmatch(r"\d{2}:(00|30)", slot) else _slot_key(dt)
 
     # Once locked, only judge the locked time. GitHub can start a few minutes
     # late and land in the next half-hour bucket, so allow one bucket of slack.

@@ -107,6 +107,7 @@ jobs:
 
       - name: Any upload waiting for its 24h view count?
         id: views
+        continue-on-error: true
         run: |
           python3 - <<'PY'
           import os, upload_catalogue as uc
@@ -118,6 +119,8 @@ jobs:
 
       - name: Record 24h views for the best-time finder
         if: steps.views.outputs.pending == 'true'
+        # a failed sample or push must never block the upload check below
+        continue-on-error: true
         env:
           CLIENT_ID: ${{ secrets.CLIENT_ID || secrets.YOUTUBE_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET || secrets.YOUTUBE_CLIENT_SECRET }}

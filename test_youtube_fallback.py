@@ -166,6 +166,42 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertEqual(posts, [])
         self.assertEqual(fb.call_count, 0)  # never substitute a different kind of clip
 
+    def test_low_quality_clip_is_rejected_and_next_candidate_tried(self):
+        from ccf import quality
+        bad = {"coherence_score": 15.0, "audio_peak_db": -90.0, "snapped_duration": 52.0,
+               "layout": "gameplay", "mode": "stream", "title": "Jynxzi: Wait For It... 🔥"}
+        self.assertFalse(quality.post_ok(bad))  # the 2026-12-16 Short TT7XZcp__j4
+        self.assertTrue(quality.post_ok(dict(bad, coherence_score=65.0, audio_peak_db=-24.0)))
+
+        cand = {"id": "tw:bad", "url": "https://twitch.tv/videos/1234", "title": "Rainbow Six",
+                "channel": "Jynxzi", "platform": "twitch", "duration": 4000,
+                "live_status": "was_live", "views": 10000, "views_known": True,
+                "gameplay_hint": True, "followed": True, "category": "Rainbow Six Siege"}
+
+        class Proc:
+            def __init__(self, cmd): self.cmd = cmd
+            @property
+            def stdout(self): return iter([])
+            def wait(self):
+                out = Path(self.cmd[self.cmd.index("--out") + 1])
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "posts.json").write_text(json.dumps([bad]))
+                return 0
+
+        with tempfile.TemporaryDirectory() as td, \
+                patch("auto_clips.load_state", return_value={}), \
+                patch("auto_clips._load_upload_history", return_value=[]), \
+                patch("auto_clips.save_state"), \
+                patch("auto_clips.sources.find_cookies", return_value=None), \
+                patch("auto_clips.discover.discover", return_value=([cand], [cand])), \
+                patch("auto_clips.stream_clip_command", return_value=["cmd", "--out", str(Path(td) / "clips" / "01")]), \
+                patch("auto_clips.subprocess.Popen", side_effect=lambda cmd, **kw: Proc(cmd)), \
+                patch("auto_clips.produce_streamer_fallback", return_value=[]) as fb:
+            code = auto_clips.main(["--game", "gta6", "--mode", "stream", "--out", str(Path(td) / "clips")])
+        self.assertEqual(code, auto_clips.EXIT_NO_CLIPS)
+        self.assertFalse((Path(td) / "clips" / "posts.json").exists())
+        self.assertGreaterEqual(fb.call_count, 1)
+
     def test_no_webcam_failure_is_retried_by_gameplay_fallback(self):
         cand = {"id": "tw:no-cam", "url": "https://twitch.tv/videos/1234",
                 "title": "GTA 6 gameplay", "channel": "Shroud", "platform": "twitch",

@@ -46,7 +46,7 @@ import sys
 from pathlib import Path
 
 from ccf import chat as chatmod
-from ccf import gamecheck, sources, titles
+from ccf import gamecheck, quality, sources, titles
 from ccf.timefmt import hms
 
 
@@ -328,6 +328,10 @@ def main(argv=None):
         # 4. Highlight accuracy & coherence score
         coherence = chatmod.score_moment(words, peak_db, snapped_dur)
         print(f"   🎯 Highlight accuracy & coherence score: {coherence}/100", flush=True)
+        if not quality.moment_ok(coherence, peak_db, snapped_dur):
+            print(f"   ! skipping candidate: low quality (score {coherence}, audio {peak_db:.1f} dB)", flush=True)
+            piece.unlink(missing_ok=True)
+            continue
 
         if a.captions == "viceprint" or a.layout == "viceprint":
             caption_style = "viceprint"

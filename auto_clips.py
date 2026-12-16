@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ccf import captions, discover, sources
+from ccf import captions, discover, quality, sources
 
 STATE = Path("state/processed.json")
 EXIT_NO_CLIPS = 3
@@ -279,19 +279,22 @@ def produce_streamer_fallback(out_dir: Path, state: Dict[str, Any], seen_ids: se
             if len(tail) > 200:
                 del tail[:100]
         rc = proc.wait()
-        state[c["id"]] = {"title": c.get("title", ""), "channel": c.get("channel", ""),
-                          "url": c["url"], "at": int(time.time()), "ok": rc == 0, "mode": "stream"}
-        save_state(state)
         posts_file = sub / "posts.json"
+        new = []
         if rc == 0 and posts_file.exists():
-            new = json.loads(posts_file.read_text(encoding="utf-8"))
+            new = [p for p in json.loads(posts_file.read_text(encoding="utf-8")) if quality.post_ok(p)]
+        state[c["id"]] = {"title": c.get("title", ""), "channel": c.get("channel", ""),
+                          "url": c["url"], "at": int(time.time()), "ok": bool(new), "mode": "stream"}
+        save_state(state)
+        if new:
             for post in new:
                 post["source_url"] = c["url"]
                 post["source_title"] = c.get("title", "")
                 post["mode"] = "stream"
             posts += new
         else:
-            print(f"   ! streamer clip failed (exit {rc}), trying next VOD...", flush=True)
+            why = "low quality" if rc == 0 else f"exit {rc}"
+            print(f"   ! streamer clip failed ({why}), trying next VOD...", flush=True)
     return posts
 
 
@@ -640,19 +643,23 @@ def main(argv=None):
                     del tail[:100]
             rc = proc.wait()
             output = "".join(tail)
-            state[c["id"]] = {"title": c["title"], "channel": c["channel"], "url": c["url"],
-                              "at": int(time.time()), "ok": rc == 0, "mode": "stream"}
-            save_state(state)
             posts_file = sub / "posts.json"
+            new = []
             if rc == 0 and posts_file.exists():
-                posts = json.loads(posts_file.read_text(encoding="utf-8"))
-                for post in posts:
+                new = [p for p in json.loads(posts_file.read_text(encoding="utf-8")) if quality.post_ok(p)]
+            state[c["id"]] = {"title": c["title"], "channel": c["channel"], "url": c["url"],
+                              "at": int(time.time()), "ok": bool(new), "mode": "stream"}
+            save_state(state)
+            if new:
+                for post in new:
                     post["source_url"] = c["url"]
                     post["source_title"] = c["title"]
                     post["mode"] = "stream"
-                all_posts += posts
+                all_posts += new
                 done += 1
             else:
+                if rc == 0:
+                    print("   ! candidate failed quality gate, trying next...", flush=True)
                 if rc != 0 and c.get("platform") == "youtube":
                     blocked = discover.is_youtube_bot_block(output)
                     yt_fail_streak = 2 if blocked else yt_fail_streak + 1

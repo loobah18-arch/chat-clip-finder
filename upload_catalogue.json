@@ -94,8 +94,10 @@
     "title": "Jynxzi: Wait For It... 🔥",
     "timestamp": "2026-12-16T07:30:57.628290+00:00",
     "time_of_day": "02:30",
-    "views_24h": null,
-    "marked": null,
-    "status": "uploaded"
+    "views_24h": 2,
+    "marked": false,
+    "status": "uploaded",
+    "views_estimated": true,
+    "views_age_hours": 28.43
   }
 ]

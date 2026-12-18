@@ -58,17 +58,17 @@ class TestCandleGate(unittest.TestCase):
         self.assertEqual(res["current_hourly_rate"], 40)
 
     def test_layer0_spacing_blocked_under_floor(self):
-        # Video was uploaded 14 hours ago (< 23h floor) -> Layer 0 must block upload
+        # Video was uploaded 14 hours ago (< 18h floor) -> Layer 0 must block upload
         res = self.gate.evaluate_upload_spacing(elapsed_hours=14.0)
         self.assertFalse(res["can_upload"])
         self.assertEqual(res["decision"], "UPLOAD_BLOCKED_24H_SPACING")
-        self.assertEqual(res["remaining_hours"], 9.0)
+        self.assertEqual(res["remaining_hours"], 4.0)
 
     def test_layer0_floor_clears_daily_slot_spacing(self):
-        # 23h floor (strict 24h dropped 2026-12-16): 22h blocks, 23h clears
-        res = self.gate.evaluate_upload_spacing(elapsed_hours=22.0)
+        # 18h floor (fixed daily slot, 2026-12-18): 17h blocks, 18h clears
+        res = self.gate.evaluate_upload_spacing(elapsed_hours=17.0)
         self.assertFalse(res["can_upload"])
-        res = self.gate.evaluate_upload_spacing(elapsed_hours=23.0)
+        res = self.gate.evaluate_upload_spacing(elapsed_hours=18.0)
         self.assertTrue(res["can_upload"])
         self.assertEqual(res["decision"], "SPACING_CLEARED")
 
@@ -134,8 +134,8 @@ class TestCandleGate(unittest.TestCase):
 
 
     def test_layer0_inline_wait_for_jitter(self):
-        # Video uploaded 22.8 hours ago (12 min from the 23h floor) -> triggers inline wait
-        res = self.gate.evaluate_upload_spacing(elapsed_hours=22.8)
+        # Video uploaded 22.8 hours ago (12 min from the 18h floor) -> triggers inline wait
+        res = self.gate.evaluate_upload_spacing(elapsed_hours=17.8)
         self.assertFalse(res["can_upload"])
         self.assertTrue(res["requires_spacing_sleep"])
         self.assertEqual(res["decision"], "SPACING_WAIT_INLINE")

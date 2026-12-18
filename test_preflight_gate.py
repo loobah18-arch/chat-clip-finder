@@ -63,7 +63,7 @@ class TestPreflightDecide(unittest.TestCase):
         self.assertAlmostEqual(res["elapsed_hours"], 5.0, places=1)
 
     def test_skip_reports_exact_due_time(self):
-        self.write([entry(ts=(NOW - timedelta(hours=17)).isoformat())])
+        self.write([entry(ts=(NOW - timedelta(hours=12)).isoformat())])
         res = decide(self.path, NOW)
         self.assertFalse(res["proceed"])
         self.assertEqual(res["remaining_seconds"], 6 * 3600)
@@ -72,12 +72,12 @@ class TestPreflightDecide(unittest.TestCase):
     def test_spacing_projected_to_slot_proceeds(self):
         # Strict 24h floor, judged at the slot: render may start early when
         # the floor will clear by slot time; without a slot, real elapsed counts.
-        for hours, slot_in in ((21, 2), (22, 1), (23, 0)):
+        for hours, slot_in in ((16, 2), (17, 1), (18, 0)):
             self.write([entry(ts=(NOW - timedelta(hours=hours)).isoformat())])
             res = decide(self.path, NOW, slot_at=NOW + timedelta(hours=slot_in))
             self.assertTrue(res["proceed"], (hours, slot_in))
-        self.write([entry(ts=(NOW - timedelta(hours=22)).isoformat())])
-        self.assertFalse(decide(self.path, NOW)["proceed"])  # no slot projection: 22h < 23h
+        self.write([entry(ts=(NOW - timedelta(hours=17)).isoformat())])
+        self.assertFalse(decide(self.path, NOW)["proceed"])  # no slot projection: 17h < 18h
         # after the slot+2h horizon there is no projection either
         self.assertFalse(decide(self.path, NOW, slot_at=NOW - timedelta(hours=3))["proceed"])
 
@@ -89,7 +89,7 @@ class TestPreflightDecide(unittest.TestCase):
 
     def test_inline_sleep_window(self):
         # 10 minutes remaining -> inline sleep (capped), then proceed
-        self.write([entry(ts=(NOW - timedelta(hours=22, minutes=50)).isoformat())])
+        self.write([entry(ts=(NOW - timedelta(hours=17, minutes=50)).isoformat())])
         res = decide(self.path, NOW)
         self.assertTrue(res["proceed"])
         self.assertGreater(res["sleep_seconds"], 0)
@@ -152,7 +152,7 @@ class TestPreflightDecide(unittest.TestCase):
 
     def test_zero_sleep_mode_defers_remaining_minutes_to_timer(self):
         # Match gameplay-walkthrough-shorts Zero-Sleep preflight: 10 mins remaining -> skip cleanly
-        self.write([entry(ts=(NOW - timedelta(hours=22, minutes=50)).isoformat())])
+        self.write([entry(ts=(NOW - timedelta(hours=17, minutes=50)).isoformat())])
         res = decide(self.path, NOW, max_inline_wait_hours=0.0)
         self.assertFalse(res["proceed"])
         self.assertEqual(res["sleep_seconds"], 0)
@@ -166,7 +166,7 @@ class TestProjectToDue(unittest.TestCase):
     def test_projection_to_due_time(self):
         with TemporaryDirectory() as d:
             path = Path(d) / "h.json"
-            path.write_text(json.dumps([entry(ts=(NOW - timedelta(hours=22)).isoformat())]))
+            path.write_text(json.dumps([entry(ts=(NOW - timedelta(hours=17)).isoformat())]))
             self.assertFalse(decide(path, NOW, max_inline_wait_hours=0.0)["proceed"])
             self.assertTrue(decide(path, NOW, max_inline_wait_hours=0.0,
                                    project_to=NOW + timedelta(hours=1, minutes=30))["proceed"])

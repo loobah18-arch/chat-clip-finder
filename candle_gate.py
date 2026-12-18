@@ -42,7 +42,7 @@ TIMER_DELAY_SECONDS = 3600     # 1 hour recheck timer
 # 23h floor (owner decision 2026-12-16: the strict 24h rule is dropped so a
 # locked daily slot is never lost to a few minutes of runner jitter). The
 # 30-minute best-time scan normally spaces uploads 24h30m apart anyway.
-MIN_UPLOAD_SPACING_HOURS = 23.0
+MIN_UPLOAD_SPACING_HOURS = 18.0  # fixed daily 00:00 IST slot (2026-12-18): a late upload must not skip the next day
 INLINE_SPACING_WAIT_HOURS = 2.0  # at upload, wait inline at most this long for the 24h floor
 
 

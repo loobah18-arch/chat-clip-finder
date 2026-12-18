@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """Catalogue of real uploads and the due time for the next one.
 
-Scheduling is anchored to a *target slot* (a New York half-hour such as
-"14:30"), never to the moment an upload happened to go out. While the
-best-time finder is scanning, each upload's target is the previous target
-+ 30 minutes, on the first day that keeps at least MIN_GAP since the last
-real upload. A late GitHub cron, a slow render or a Candle Gate pause can
-delay one upload, but it can no longer push the whole chain later.
+Fixed daily schedule (like AniDoc): one Short a day at DAILY_SLOT India time
+(default 00:00 IST, override with repo variable DAILY_UPLOAD_SLOT_IST).
+The workflow starts rendering LEAD before the slot and the uploader waits
+(``wait``) until it, so the Short goes out on time. A late GitHub cron only
+delays that one day; the next upload is still the next day's slot.
 
-Once the finder locks a slot, every upload targets that slot.
-
-The workflow starts rendering LEAD before the due time and the uploader
-waits (``wait``) until the due time, so the Short goes out on the slot.
+The best-time finder is gone, but every upload's time (IST and New York)
+and its views at 24h stay logged here for reading later.
 
 CLI (used by auto_clip.yml):
   python3 upload_catalogue.py due [--lead-minutes N]  -> ok=true when due-lead has passed
@@ -33,8 +30,10 @@ from zoneinfo import ZoneInfo
 CATALOGUE = Path(__file__).resolve().parent / "upload_catalogue.json"
 HISTORY = Path(__file__).resolve().parent / "upload_history.json"
 ET = ZoneInfo("America/New_York")
-SCAN_STEP = timedelta(minutes=30)        # target moves 30 minutes later every upload
-MIN_GAP = timedelta(hours=23)            # never two uploads closer than this
+IST = ZoneInfo("Asia/Kolkata")
+DAILY_SLOT = (os.environ.get("DAILY_UPLOAD_SLOT_IST") or "00:00").strip()  # IST "HH:MM"
+SCAN_STEP = timedelta(minutes=30)        # legacy (kept for old helpers)
+MIN_GAP = timedelta(hours=18)            # a late upload never makes the next day's slot skip
 DEFAULT_LEAD = timedelta(minutes=90)     # start rendering this long before the slot
 SLOT_MATCH = timedelta(minutes=30)       # upload within this of its target counts for that slot
 VIEW_AGE = timedelta(hours=24)           # views are judged at 24h
@@ -155,27 +154,20 @@ def _target_of(rec):
 
 
 def next_target_slot(path=CATALOGUE, records=None):
-    """The slot the next upload aims for ("HH:MM" New York)."""
-    locked = _recommended_slot()
-    if locked:
-        return f"{int(locked[0]):02d}:{int(locked[1]):02d}"
-    last = last_upload(records=records, path=path)
-    if not last:
-        return None
-    return _add_slot(_target_of(last))
+    """The fixed daily slot ("HH:MM" India time)."""
+    return DAILY_SLOT
 
 
 def _next_occurrence(slot, not_before):
-    """First datetime at New York wall time `slot` that is >= not_before."""
+    """First datetime at India wall time `slot` that is >= not_before."""
     h, m = (int(x) for x in slot.split(":", 1))
-    local = not_before.astimezone(ET)
-    cand = datetime(local.year, local.month, local.day, h, m, tzinfo=ET)
+    local = not_before.astimezone(IST)
+    cand = datetime(local.year, local.month, local.day, h, m, tzinfo=IST)
     for _ in range(3):
         if cand.astimezone(timezone.utc) >= not_before:
             return cand.astimezone(timezone.utc)
-        # step a calendar day in New York time (DST-safe)
         d = (cand.date() + timedelta(days=1))
-        cand = datetime(d.year, d.month, d.day, h, m, tzinfo=ET)
+        cand = datetime(d.year, d.month, d.day, h, m, tzinfo=IST)
     return cand.astimezone(timezone.utc)
 
 
@@ -183,10 +175,11 @@ def due_at(now=None, path=CATALOGUE):
     """When the next upload is due, in aware UTC."""
     now = _aware(now)
     last = last_upload(path=path)
-    if not last:
-        return now
-    last_ts = _parse(last.get("timestamp", ""))
     slot = next_target_slot(path=path)
+    if not last:
+        # first ever: today's slot if it is still ahead (or just passed), else tomorrow's
+        return _next_occurrence(slot, now - timedelta(hours=6))
+    last_ts = _parse(last.get("timestamp", ""))
     return _next_occurrence(slot, last_ts + MIN_GAP)
 
 
@@ -197,9 +190,9 @@ def due_decision(now=None, path=CATALOGUE, lead=timedelta(0)):
     base = {"due_at": due.strftime("%Y-%m-%dT%H:%M:%SZ"), "slot": next_target_slot(path=path) or ""}
     if now >= start:
         return {**base, "ok": True, "state": "due",
-                "reason": f"next upload due at {base['due_at']} (slot {base['slot']} ET); rendering now"}
+                "reason": f"next upload due at {base['due_at']} (slot {base['slot']} IST); rendering now"}
     return {**base, "ok": False, "state": "early", "wait_seconds": int((start - now).total_seconds()),
-            "reason": f"next upload due at {base['due_at']} (slot {base['slot']} ET); "
+            "reason": f"next upload due at {base['due_at']} (slot {base['slot']} IST); "
                       f"render starts {int(lead.total_seconds() // 60)} min before"}
 
 
@@ -225,10 +218,10 @@ def record_upload(video_id, title, published_at=None, path=CATALOGUE, history_pa
     ts = _aware(published_at)
     records = seed_from_history(path=path)
     target = next_target_slot(path=path, records=records) or _slot_of(ts)
-    local = ts.astimezone(ET)
     records.append({"video_id": str(video_id), "title": title, "timestamp": ts.isoformat(),
-                    "time_of_day": local.strftime("%H:%M"), "target_slot": target,
-                    "game": game or "", "views_24h": None, "marked": None,
+                    "time_ist": ts.astimezone(IST).strftime("%Y-%m-%d %H:%M"),
+                    "time_et": ts.astimezone(ET).strftime("%Y-%m-%d %H:%M"),
+                    "target_slot_ist": target, "game": game or "", "views_24h": None,
                     "status": "uploaded"})
     _save(records, path)
 
@@ -249,28 +242,18 @@ def tuner_slot(rec):
 
 
 def record_views(video_id, views_24h, path=CATALOGUE, tuner_path=None, estimated=False, age_hours=None):
-    """Store the 24h view count, then let the tuner mark/reset/lock."""
+    """Log the 24h view count next to the upload time (no scheduling effect)."""
     records = seed_from_history(path=path)
-    entry = None
+    found = None
     for rec in records:
         if str(rec.get("video_id")) == str(video_id):
             rec["views_24h"] = views_24h
             rec["views_estimated"] = bool(estimated)
             if age_hours is not None:
                 rec["views_age_hours"] = round(float(age_hours), 2)
-            rec["marked"] = bool(views_24h and views_24h >= 2000)
-            entry = {"video_id": str(video_id), "views_24h": views_24h,
-                     "timestamp": rec.get("timestamp"), "slot": tuner_slot(rec)}
+            found = rec
     _save(records, path)
-    if entry is None:
-        return None
-    try:
-        from upload_time_tuner import record_observation
-        kw = {"path": tuner_path} if tuner_path is not None else {}
-        return record_observation(entry, **kw)
-    except Exception as exc:
-        print(f"⚠️ best-time sample skipped ({exc})", flush=True)
-        return None
+    return found
 
 
 def views_due(now=None, path=CATALOGUE):
@@ -359,9 +342,11 @@ def main(argv=None) -> int:
     else:
         last = last_upload(path=path)
         print(f"last upload: {last['timestamp'] if last else 'none'}")
-        print(f"next slot:   {next_target_slot(path=path) or 'any'} ET")
-        print(f"next due:    {due_at(path=path).strftime('%Y-%m-%dT%H:%M:%SZ')}")
-        print(f"locked slot: {_recommended_slot() or 'scanning'}")
+        print(f"daily slot:  {next_target_slot(path=path)} IST")
+        print(f"next due:    {due_at(path=path).astimezone(IST).strftime('%Y-%m-%d %H:%M')} IST")
+        for r in [r for r in load(path) if _real(r)][-14:]:
+            t = r.get("time_ist") or _parse(r["timestamp"]).astimezone(IST).strftime("%Y-%m-%d %H:%M")
+            print(f"  {t} IST  {r.get('views_24h') if r.get('views_24h') is not None else '-':>7} views@24h  {r.get('title','')[:50]}")
     return 0
 
 

@@ -179,9 +179,9 @@ class TestYearOfDailySlots(unittest.TestCase):
         self.assertEqual(len(uploads), 730)
 
     def test_floor_survives_the_spring_forward_gap(self):
-        # 23h floor (strict 24h dropped 2026-12-16): a locked daily slot on
-        # spring-forward day is exactly 23h after the previous one and clears.
-        self.assertEqual(MIN_UPLOAD_SPACING_HOURS, 23.0)
+        # 18h floor (fixed daily 00:00 IST slot, 2026-12-18): a late upload
+        # never makes the next day's slot skip, and IST has no DST.
+        self.assertEqual(MIN_UPLOAD_SPACING_HOURS, 18.0)
         # and it still blocks a second upload the same day
         self.assertGreater(MIN_UPLOAD_SPACING_HOURS, 12.0)
 
@@ -439,9 +439,10 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.wf = yaml.safe_load(self.text)
         self.on = self.wf.get("on", self.wf.get(True))
 
-    def test_crons_are_frequent_all_day_checks(self):
+    def test_crons_are_fixed_daily_ticks(self):
+        # fixed daily 00:00 IST: 22:33 IST main, 23:13 IST backup, 00:37 IST views/catch-up
         crons = [c["cron"] for c in self.on["schedule"]]
-        self.assertEqual(crons, [f"{','.join(str(m) for m in CHECK_MINUTES)} * * * *"])
+        self.assertEqual(crons, ["3 17 * * *", "43 17 * * *", "7 19 * * *"])
         self.assertNotIn("upload_slot.py cron", self.text)
         self.assertIn("python3 upload_catalogue.py due --lead-minutes 90 --catalogue upload_catalogue.json", self.text)
         self.assertIn("python3 upload_catalogue.py wait", self.text)

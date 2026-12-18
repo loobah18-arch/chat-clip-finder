@@ -1,21 +1,19 @@
 name: Auto-Clip Top Game Streams
 
-# One proper Short per upload cycle. The next upload aims at a *target slot*
-# (New York half-hour) kept in upload_catalogue.json: while the best-time
-# finder scans, each target is the previous target + 30 min, so a late cron
-# or slow render can no longer push the whole chain later. Once the finder
-# locks a slot, every upload aims at it. Rendering starts 90 min before the
-# slot and the finished Short is held until the slot, then published.
+# One proper Short a day at a fixed time, like AniDoc: 00:00 IST
+# (upload_catalogue.DAILY_SLOT). Rendering starts at ~22:30 IST and the
+# finished Short is held until midnight, then published. Every upload's time
+# and its views at 24h are logged in upload_catalogue.json.
 #
-# GitHub drops most frequent cron ticks (it really fired ~2x/day in Dec 2026),
-# so also point an external trigger (cron-job.org, every 10-15 min) at
-# workflow_dispatch with slot_run=true -- see EXTERNAL_TRIGGER.md. A slot_run
-# behaves exactly like a scheduled tick.
+# Ticks (UTC): 17:03 = 22:33 IST main run, 17:43 = 23:13 IST backup if GitHub
+# dropped the first, 19:07 = 00:37 IST records yesterday's 24h views (and
+# catches up if both earlier ticks were dropped). A tick that finds today's
+# Short already out just skips.
 on:
-  # Cheap checks all day: a tick only starts work from 90 min before the
-  # target slot in upload_catalogue.json. No fixed window.
   schedule:
-    - cron: '7,17,27,37,47,57 * * * *'
+    - cron: '3 17 * * *'
+    - cron: '43 17 * * *'
+    - cron: '7 19 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -44,7 +42,7 @@ on:
         type: boolean
         default: false
       upload_to_youtube:
-        description: 'Upload right now, outside the schedule (off by default so a test run cannot break the best-time scan)'
+        description: 'Upload right now, outside the schedule (off by default so a test run cannot use up the daily slot)'
         type: boolean
         default: false
       force_upload:
@@ -117,7 +115,7 @@ jobs:
               f.write(f"pending={'true' if n else 'false'}\n")
           PY
 
-      - name: Record 24h views for the best-time finder
+      - name: Log 24h views for each upload time
         if: steps.views.outputs.pending == 'true'
         # a failed sample or push must never block the upload check below
         continue-on-error: true
@@ -171,7 +169,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.proceed == 'true'
     runs-on: ubuntu-latest
-    # Render starts 90 min before the slot, then the Short waits for it.
+    # Render starts ~90 min before midnight IST, then the Short waits for it.
     # 360m is GitHub-hosted runners' hard maximum.
     timeout-minutes: 360
     permissions:

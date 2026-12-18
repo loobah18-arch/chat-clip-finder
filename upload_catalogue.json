@@ -107,8 +107,10 @@
     "time_of_day": "07:10",
     "target_slot": "03:00",
     "game": "gta5",
-    "views_24h": null,
+    "views_24h": 5,
     "marked": null,
-    "status": "uploaded"
+    "status": "uploaded",
+    "views_estimated": true,
+    "views_age_hours": 32.88
   }
 ]

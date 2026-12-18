@@ -14,10 +14,10 @@
       "can_upload": true,
       "requires_spacing_sleep": false,
       "spacing_sleep_seconds": 0,
-      "elapsed_hours": 28.66,
-      "min_spacing_hours": 23.0,
+      "elapsed_hours": 33.11,
+      "min_spacing_hours": 18.0,
       "remaining_hours": 0.0,
-      "recommendation": "\u2705 23-Hour Spacing Cleared: Active video has been up for 28.7h (>= 23h). Evaluating performance under Layer 1 & Layer 2."
+      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 33.1h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
     },
     "layer1": {
       "layer": 1,
@@ -25,24 +25,24 @@
       "can_upload": true,
       "requires_timer": false,
       "timer_seconds": 3600,
-      "total_views": 2,
-      "elapsed_hours": 28.66,
+      "total_views": 7,
+      "elapsed_hours": 33.11,
       "threshold_views": 2000,
       "window_hours": 24.0,
       "is_early_window": false,
       "has_early_momentum": false,
       "is_near_threshold": false,
-      "recommendation": "Video is past the initial 24h window (28.7h elapsed). Layer 1 passed; evaluating under Layer 2."
+      "recommendation": "Video is past the initial 24h window (33.1h elapsed). Layer 1 passed; evaluating under Layer 2."
     },
     "layer2": {
       "decision": "UPLOAD_CLEARED",
       "can_upload": true,
-      "consecutive_hours_below": 9,
+      "consecutive_hours_below": 10,
       "required_hours": 24,
       "threshold": 2500,
       "current_hourly_rate": 0,
       "peak_hourly_rate": 32,
-      "total_candles": 9,
+      "total_candles": 10,
       "recommendation": "Active Short velocity (0 views/hr, peak: 32/hr) is below 2,500 views/hr threshold. Cleared to upload next video."
     }
   },
@@ -55,14 +55,15 @@
     0,
     32,
     0,
+    0,
     0
   ],
   "last_snapshot": {
-    "video_id": "TT7XZcp__j4",
-    "title": "Jynxzi: Wait For It... \ud83d\udd25 #Shorts",
-    "total_views": 2,
-    "timestamp": "2026-12-17T12:10:45.583736+00:00",
+    "video_id": "bC8E0nzc7m8",
+    "title": "\"Oh wait we the visitor visitor\" \u2014 @xQc in GTA 5 \ud83d\udc80 #Shorts",
+    "total_views": 7,
+    "timestamp": "2026-12-18T21:17:38.762426+00:00",
     "hourly_velocity": 0,
-    "elapsed_hours": 28.66
+    "elapsed_hours": 33.11
   }
 }

@@ -12,10 +12,11 @@ Automated **Twitch-only** stream clipper. It finds high-reaction moments from **
 - Runs on schedule in GitHub Actions and can be run manually.
 - Uploads to YouTube only when upload is enabled and YouTube OAuth secrets are valid.
 - Safety gates stay on: 23h minimum spacing (strict 24h dropped), Candle Gate Layer 1/2, quality gate (no silent / cam-less / intro-screen clips).
-- **Best-time finder**: each upload aims at a target slot (New York half-hour). While scanning, the target is the previous target + 30 minutes, so a late cron or slow render cannot push the chain later. Rendering starts 90 min before the slot and the Short is held until the slot. The preflight reads each upload's views at 24h (scaled back to 24h if read late). Uploads with 2,000+ views at 24h (the Candle Gate Layer 1 trigger) are marked. When all 48 slots are covered, the best marked slot is locked. A locked-slot upload under 1,500 views at 24h restarts the scan. State: `upload_catalogue.json` + `upload_time_tuner.json`.
-- **Other games**: the saved streamers' own Twitch clips (last 14 days) name the game of each VOD; only verified real games count. If no proper other-game clip is found, it tries GTA 6 streams. The gameplay-only layout is never used.
+- **Daily slot, GitHub only**: one Short a day at 00:00 IST. GitHub starts scheduled runs late, so eight ticks run from 19:37 to 00:37 IST; the first one that starts renders (from 4.5 h before the slot) and holds the Short inside the job until 00:00 IST, later ticks skip. No external trigger needed. Each upload's views at 24h are logged in `upload_catalogue.json`.
+- **Other games, verified per moment**: a VOD's game comes from the saved streamers' own Twitch clips (last 14 days), and the chat spike must sit within 10 min of a viewer clip of that game (`--game-windows`), or show the game on screen. Metadata alone (VOD title/chapters cover the whole stream) is never enough.
+- **Real gameplay only**: clips where the stream shows a browser, a social feed or someone else's video (music-video credits) are rejected by OCR, and chat spikes that are about a song or beat are skipped.
+- **Honest comment sticker**: the comment card is a real viewer's chat message under their own Twitch name, or no sticker. No invented handles or like counts. Titles come from Groq (`GROQ_API_KEY`) when set.
 - Manual "Run workflow" does not upload unless you tick `upload_to_youtube`.
-- For on-time uploads, set up the external trigger: see `EXTERNAL_TRIGGER.md`.
 
 ## Workflow
 - Workflow: `.github/workflows/auto_clip.yml`

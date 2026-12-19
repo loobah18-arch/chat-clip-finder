@@ -3,6 +3,7 @@
 
 import unittest
 
+from ccf import gamecheck
 from ccf.gamecheck import classify, resolve_game_profile
 
 
@@ -101,6 +102,27 @@ class TestClassify(unittest.TestCase):
             self.assertEqual(profile["label"], label)
             ok, _ = classify(marker, "", expected_game=key)
             self.assertTrue(ok, (key, marker))
+
+
+class TestNonGameScreen(unittest.TestCase):
+    def test_browser_and_credits_frames_rejected(self):
+        frames = ["DIRECTED BY Nate Hirsch EDITED BY Eren", "Live chat replay Search", "Search",
+                  "What's happening Trending Post your reply", "", "", "", ""]
+        ok, reason = gamecheck.classify_screen(frames)
+        self.assertFalse(ok, reason)
+
+    def test_gameplay_hud_passes(self):
+        frames = ["Players Left 34  Eliminated", "STORM EYE SHRINKING", "", "100 HP", "", "", "", ""]
+        self.assertTrue(gamecheck.classify_screen(frames)[0])
+        self.assertTrue(gamecheck.classify_screen([])[0])
+
+    def test_other_game_needs_screen_proof_when_strict(self):
+        ok, _ = gamecheck.classify(meta_text="Fortnite", on_screen="", require_screen_text=True,
+                                   expected_game="fortnite")
+        self.assertFalse(ok)
+        ok, _ = gamecheck.classify(meta_text="", on_screen="12 Players Left", require_screen_text=True,
+                                   expected_game="fortnite")
+        self.assertTrue(ok)
 
 
 if __name__ == "__main__":

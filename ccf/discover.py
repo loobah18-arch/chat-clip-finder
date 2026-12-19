@@ -388,6 +388,7 @@ def twitch_top(game_name="Grand Theft Auto VI", n=20, logins=()):
                     "duration": float(dur), "live_status": "was_live", "platform": "twitch",
                     "origin": "twitch", "gameplay_hint": True, "category_gta6": bool(v.get("_cat_verified")),
                     "category": v.get("game_name") or "",
+                    "game_windows": list(v.get("game_windows") or []),
                     "language": (v.get("language") or "").lower(),
                     "followed": v.get("user_login", "").lower() in {l.lower() for l in logins}})
     return out
@@ -402,6 +403,7 @@ def _streamer_game_vods(token, cid, logins, days=14):
     import datetime as _dt
     since = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     vod_game, game_names = {}, {}
+    vod_offsets = {}  # vid -> {gid: [vod_offset seconds of each viewer clip]}
     for login in logins:
         try:
             u = _twitch_get("users?login=" + urllib.parse.quote(login), token, cid).get("data") or []
@@ -416,6 +418,9 @@ def _streamer_game_vods(token, cid, logins, days=14):
             if vid and gid:
                 vod_game.setdefault(vid, {})
                 vod_game[vid][gid] = vod_game[vid].get(gid, 0) + int(cl.get("view_count") or 0)
+                off = cl.get("vod_offset")
+                if off is not None:
+                    vod_offsets.setdefault(vid, {}).setdefault(gid, []).append(int(off))
     gids = sorted({g for d in vod_game.values() for g in d})
     for i in range(0, len(gids), 100):
         try:
@@ -424,12 +429,16 @@ def _streamer_game_vods(token, cid, logins, days=14):
                 game_names[str(g["id"])] = g.get("name", "")
         except Exception:
             pass
-    keep = {}
+    keep, windows = {}, {}
     for vid, d in vod_game.items():
         gid = max(d, key=d.get)  # the game the VOD's clips were mostly in
         name = game_names.get(gid, "")
         if name.lower() in _VERIFIED_LOWER:
             keep[vid] = name
+            # Where in the VOD that game was actually on screen. A long stream
+            # mixes games, Just Chatting and music: the 19 Dec Short came from a
+            # music-video reaction inside a VOD labelled Fortnite.
+            windows[vid] = sorted(set(vod_offsets.get(vid, {}).get(gid, [])))
     out, ids = [], list(keep)
     for i in range(0, len(ids), 100):
         try:
@@ -439,6 +448,7 @@ def _streamer_game_vods(token, cid, logins, days=14):
                     continue
                 vc = dict(v)
                 vc["game_name"] = keep.get(str(v.get("id")), "")
+                vc["game_windows"] = windows.get(str(v.get("id")), [])
                 vc["_cat_verified"] = True
                 out.append(vc)
         except Exception:
@@ -502,7 +512,9 @@ def discover(game="gta6", count=2, min_minutes=10, min_views=1000, seen=(), cook
             + (1.0 if (is_twitch_vod or is_yt_video) else 0.0) \
             + (0.5 if c["gameplay_hint"] else 0.0) + min(c["views"], 5_000_000) / 5_000_000
         if str(game).lower() in ("other", "non-gta6", "notgta6", "not_gta6"):
-            c["game"] = other_game_key(f"{c.get('title','')} {c.get('category','')}")
+            c["game"] = other_game_key(f"{c.get('category','')}") or other_game_key(f"{c.get('title','')}")
+            if not c["game"]:
+                skip("game cannot be verified"); continue
         best[c["id"]] = c
     if why:
         print("   skipped: " + ", ".join(f"{v} {k}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])), flush=True)

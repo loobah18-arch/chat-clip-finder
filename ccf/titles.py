@@ -310,13 +310,9 @@ def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None)
         ])
     else:
         base_comment = rnd.choice(IG_COMMENTS.get(kind) or IG_COMMENTS[None])
-    ig_comment = {
-        "text": base_comment[:100],
-        "username": rnd.choice(IG_USERNAMES),
-        "time": rnd.choice(IG_TIMES),
-        "likes": rnd.choice(IG_LIKES),
-        "verified": rnd.random() < 0.35,
-    }
+    # Placeholder only: ground_to_clip() replaces it with a real viewer's chat
+    # message and name, or drops the sticker. No invented handles or likes.
+    ig_comment = None
     if game in ("gta6", "gta"):
         options = GTA6_TITLES.get(kind) or GTA6_TITLES[None]
         pick = rnd.choice(options)
@@ -363,6 +359,54 @@ def _clean_chat_samples(chat_messages, limit=15):
         if len(cleaned) >= limit:
             break
     return cleaned
+
+
+CHAT_ADDRESS_RE = re.compile(r"^\s*(hey|hi|hello|yo|sup|hii+|gm|gn)\b", re.I)
+OFF_TOPIC_RE = re.compile(r"\b(doordash|ubereats|uber eats|what should i (get|eat|buy)|first time here|"
+                          r"what game|when (is|are) you|can you play|follow me|sub(scribe)? to|discord|"
+                          r"onlyfans|giveaway|drop(s)? on)\b", re.I)
+_STOP = {"the", "and", "you", "that", "this", "what", "with", "for", "are", "was", "bro", "its", "it's",
+         "just", "like", "but", "not", "have", "his", "her", "him", "they", "she", "get", "got"}
+
+
+def pick_real_chat_comment(chat_messages, transcript_text="", streamer=""):
+    """A real viewer message from the spike that reacts to THIS moment, with its author.
+
+    Returns {"text", "username"} or None. Never invents a handle or a like count.
+    """
+    if not chat_messages:
+        return None
+    bot_names = {"nightbot", "streamelements", "streamlabs", "fossabot", "moobot"}
+    talk = {w for w in re.findall(r"[a-z']{3,}", (transcript_text or "").lower()) if w not in _STOP}
+    name = (streamer or "").lstrip("@").lower()
+    best, best_score = None, -1
+    for msg in chat_messages:
+        author = str(msg.get("author", "")).strip()
+        text = re.sub(r"\s+", " ", str(msg.get("text", "")).strip())
+        low = text.lower()
+        if not author or author.lower() in bot_names or not text:
+            continue
+        if text.startswith("!") or "http" in low or "@" in text:
+            continue
+        if not (12 <= len(text) <= 82):
+            continue
+        if CHAT_ADDRESS_RE.search(text) or OFF_TOPIC_RE.search(text):
+            continue  # talking to the streamer about something else, not reacting
+        if name and re.match(rf"^\s*{re.escape(name)}\b", low):
+            continue
+        if low.count(low.split()[0]) >= 3:
+            continue  # spam
+        score = 0
+        if any(w in low for w in ("no way", "insane", "actually", "literally", "how did", "bro really",
+                                  "clip it", "clip that", "wait", "lmao", "lmfao", "crazy", "nah", "wtf")):
+            score += 2
+        if any(ch in text for ch in ("!", "💀", "😭", "🔥", "😳", "😂")):
+            score += 1
+        overlap = talk & set(re.findall(r"[a-z']{3,}", low))
+        score += min(3, 2 * len(overlap))  # mentions what was actually said
+        if score > best_score:
+            best, best_score = {"text": text[:100], "username": author}, score
+    return best if best_score >= 3 else None
 
 
 def _pick_chat_comment(chat_samples):
@@ -431,7 +475,7 @@ def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
     pronouns = _pronoun_hint(transcript_text, chat_samples, source_title)
     prompt = (
         "You are a viral YouTube Shorts & Instagram Reels copywriter for gaming clips.\n"
-        "GOAL: Write a scroll-stopping, clickbaity (but grounded) title, short hook, and top-pinned IG comment that match THIS EXACT CLIP.\n"
+        "GOAL: Write a scroll-stopping, clickbaity (but grounded) title and short hook that match THIS EXACT CLIP.\n"
         "STRICT RULES:\n"
         "1. Ground every detail ONLY in the spoken transcript, viewer chat, and stream title below.\n"
         "2. Make it catchy/clickbait with a curiosity gap or punchline (e.g. 'Wait Until @handle Opens This Crate in GTA 6 👀' or 'She Actually Stole the Supercar Like Nothing Happened 🔥'). Never write dry boring summaries.\n"
@@ -476,7 +520,7 @@ def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
             low_combined = f"{title} {comment}".lower()
             if any(bad in low_combined and bad not in low_ctx for bad in _BANNED_UNGROUNDED):
                 continue
-            if title and comment:
+            if title:
                 return {"title": title, "ig_comment": comment, "hook": hook}
         except Exception:
             continue
@@ -515,7 +559,6 @@ def _game_label(game: str) -> str:
 def ground_to_clip(meta, words=None, chat_messages=None, source_title="", streamer="", game="gta6", kind=None, rank=1):
     """Ground an existing clip metadata dict to the actual Whisper transcript, chat, and stream title."""
     updated = dict(meta)
-    ig = dict(meta.get("ig_comment") or {})
     transcript_text = " ".join(
         str(w.get("w") or w.get("word") or "").strip()
         for w in (words or [])
@@ -524,16 +567,10 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
     chat_samples = _clean_chat_samples(chat_messages)
     who = streamer.strip()
     clean_handle = who.lstrip("@") if who else ""
-    who_label = f"@{clean_handle}" if clean_handle else "they"
 
     llm_pick = _groq_ground(transcript_text, chat_samples, source_title, streamer, game)
     if llm_pick:
         updated["title"] = llm_pick["title"]
-        comment = llm_pick["ig_comment"]
-        low_c = comment.lower()
-        if clean_handle and clean_handle.lower() not in low_c and "this" not in low_c and "clip" not in low_c:
-            comment = f"@{clean_handle} {comment}".strip()[:100]
-        ig["text"] = comment
         if llm_pick.get("hook"):
             updated["hook"] = llm_pick["hook"]
     else:
@@ -549,23 +586,19 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
                 updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
             else:
                 updated["title"] = f"{base_title}{emoji}"[:90]
-            chat_quote = _pick_chat_comment(chat_samples)
-            if chat_quote:
-                ig["text"] = chat_quote
-            else:
-                ig["text"] = rnd.choice(theme["ig_comments"]).format(who=who_label)
         elif quote:
             game_tag = "GTA 6" if game in ("gta6", "gta") else _game_label(game)
-            prefix = f"@{clean_handle} " if clean_handle else ""
-            updated["title"] = f"\"{quote}\" — {prefix}in {game_tag}{emoji}"[:90]
-            chat_quote = _pick_chat_comment(chat_samples)
-            if chat_quote:
-                ig["text"] = chat_quote
-        else:
-            chat_quote = _pick_chat_comment(chat_samples)
-            if chat_quote:
-                ig["text"] = chat_quote
+            who_part = f"@{clean_handle}" if clean_handle else ""
+            where = f"in {game_tag}" if game_tag and game not in ("none", "") else ""
+            tail = " ".join(x for x in (who_part, where) if x)
+            updated["title"] = (f"\"{quote}\" — {tail}" if tail else f"\"{quote}\"") + emoji
+            updated["title"] = updated["title"][:90]
 
+    # The comment sticker is a real viewer's chat message under their own
+    # Twitch name, or nothing at all.
+    real = pick_real_chat_comment(chat_messages, transcript_text, streamer)
+    ig = {"text": real["text"], "username": real["username"], "time": "twitch chat",
+          "likes": "", "verified": False} if real else None
     updated["ig_comment"] = ig
     tags = GTA6_TAGS if game in ("gta6", "gta") else GENERIC_TAGS
     credit_line = f"Credit: @{clean_handle} (go follow!)" if clean_handle else ""

@@ -440,11 +440,13 @@ class TestWorkflowSchedule(unittest.TestCase):
         self.on = self.wf.get("on", self.wf.get(True))
 
     def test_crons_are_fixed_daily_ticks(self):
-        # fixed daily 00:00 IST: 22:33 IST main, 23:13 IST backup, 00:37 IST views/catch-up
+        # fixed daily 00:00 IST, GitHub-only: many ticks across a 4.5 h render
+        # window (GitHub starts crons late), plus a 00:37 IST catch-up.
         crons = [c["cron"] for c in self.on["schedule"]]
-        self.assertEqual(crons, ["3 17 * * *", "43 17 * * *", "7 19 * * *"])
+        self.assertEqual(crons, ["7 14 * * *", "37 14 * * *", "11 15 * * *", "47 15 * * *",
+                                 "23 16 * * *", "3 17 * * *", "43 17 * * *", "7 19 * * *"])
         self.assertNotIn("upload_slot.py cron", self.text)
-        self.assertIn("python3 upload_catalogue.py due --lead-minutes 90 --catalogue upload_catalogue.json", self.text)
+        self.assertIn("python3 upload_catalogue.py due --lead-minutes 270 --catalogue upload_catalogue.json", self.text)
         self.assertIn("python3 upload_catalogue.py wait", self.text)
         self.assertIn("python3 upload_catalogue.py sample-views", self.text)
         self.assertNotIn("python3 upload_slot.py clock", self.text)

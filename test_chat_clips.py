@@ -240,10 +240,8 @@ class TestChatClipFinder(unittest.TestCase):
                 kind="shock",
                 rank=1,
             )
-        ig_low = grounded["ig_comment"]["text"].lower()
-        self.assertTrue(any(k in ig_low for k in ("container", "car", "vice city", "lock")))
-        self.assertNotIn("he ", ig_low)
-        self.assertNotIn("his ", ig_low)
+        # No real viewer comment in chat -> no sticker (never an invented one).
+        self.assertIsNone(grounded["ig_comment"])
 
     def test_ground_to_clip_spoken_quote_and_groq_mock(self):
         from ccf import titles
@@ -272,8 +270,35 @@ class TestChatClipFinder(unittest.TestCase):
              mock.patch("urllib.request.urlopen", return_value=fake_resp):
             g = titles.ground_to_clip(meta, words=words, chat_messages=[], source_title="Lucia Cosplay", streamer="EmmaLayneToo", game="gta6", kind="shock")
         self.assertEqual(g["title"], "She Found THIS Inside the Crate in GTA 6 👀")
-        self.assertEqual(g["ig_comment"]["text"], "not @emmalaynetoo taking the supercar in 2 seconds 😭🔥")
+        # The LLM's made-up comment is never shown as a viewer comment.
+        self.assertIsNone(g["ig_comment"])
         self.assertEqual(g["hook"], "WAIT FOR THE CRATE")
+
+    def test_real_chat_comment_skips_off_topic_and_never_fakes_handles(self):
+        from ccf import titles
+        msgs = [
+            {"t": 1, "text": "hey ron im about to doordash what should i get and from where", "author": "menchyy"},
+            {"t": 2, "text": "FIRE BEAT", "author": "a"},
+            {"t": 3, "text": "no way he actually hit that shot 💀", "author": "realviewer"},
+        ]
+        pick = titles.pick_real_chat_comment(msgs, "i hit that shot", "stableronaldo")
+        self.assertEqual(pick, {"text": "no way he actually hit that shot 💀", "username": "realviewer"})
+        self.assertIsNone(titles.pick_real_chat_comment(msgs[:2], "", "stableronaldo"))
+        g = titles.ground_to_clip({"title": "t", "hook": "h"}, words=[], chat_messages=msgs,
+                                  streamer="stableronaldo", game="fortnite")
+        self.assertEqual(g["ig_comment"]["username"], "realviewer")
+        self.assertEqual(g["ig_comment"]["likes"], "")
+        self.assertNotIn("gta6_clips", json.dumps(g))
+
+    def test_spike_filters_music_and_game_windows(self):
+        import chat_clips
+        music = [{"t": 100 + i, "text": t} for i, t in enumerate(["FIRE BEAT", "W", "jshock", "this song", "W", "W"])]
+        self.assertGreaterEqual(chat_clips.music_share(music, 105, 10), 0.08)
+        gameplay = [{"t": 100 + i, "text": t} for i, t in enumerate(["LMAO", "no way", "W", "clip it"])]
+        self.assertEqual(chat_clips.music_share(gameplay, 105, 10), 0.0)
+        self.assertTrue(chat_clips.near_window(4100, [], 600))
+        self.assertTrue(chat_clips.near_window(4100, [3700], 600))
+        self.assertFalse(chat_clips.near_window(4100, [9000, 12000], 600))
 
     def test_ass_builder(self):
         from ccf.captions import build_ass

@@ -42,6 +42,7 @@ Making the Short:
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -90,6 +91,10 @@ def parse_args(argv=None):
     p.add_argument("--credit", default="")
     p.add_argument("--out", default="clips")
     p.add_argument("--min-height", type=int, default=720, help="Minimum source video height (default 720)")
+    p.add_argument("--game-windows", default="",
+                   help="comma-separated VOD seconds where viewers clipped this game; spikes must be near one")
+    p.add_argument("--window-radius", type=int, default=600,
+                   help="how far (s) a spike may be from a --game-windows point (default 600)")
     p.add_argument("--tdl")
     p.add_argument("--dry-run", action="store_true")
     a, unknown = p.parse_known_args(argv)
@@ -100,6 +105,7 @@ def parse_args(argv=None):
         print(f"Error: unknown option(s): {' '.join(unknown)}  (see --help)", file=sys.stderr)
         sys.exit(2)
     a.url = a.url or a.vod
+    a.game_windows = [int(float(x)) for x in str(a.game_windows or "").split(",") if x.strip()]
     if a.source and sources.kind_of(a.source) in ("youtube", "twitch") and not Path(a.source).exists():
         a.url, a.source = a.url or a.source, None
     return a
@@ -133,7 +139,25 @@ def bucket_counts(a, messages, length):
     return counts
 
 
-def find_peaks(a, counts):
+MUSIC_RE = re.compile(r"\b(beat|beats|song|songs|music|banger|track|album|lyrics|vibe|vibes|verse|rap|rapper|"
+                      r"producer|instrumental|remix|cypher|mv|music video)\b", re.I)
+
+
+def music_share(messages, t, bucket):
+    """Share of chat in a spike that is about music (a song/beat/music video on stream)."""
+    if not messages:
+        return 0.0
+    win = [m for m in messages if (t - 15) <= m["t"] <= (t + bucket + 15)]
+    if not win:
+        return 0.0
+    return sum(1 for m in win if MUSIC_RE.search(m.get("text", ""))) / len(win)
+
+
+def near_window(t, windows, radius):
+    return not windows or any(abs(t - w) <= radius for w in windows)
+
+
+def find_peaks(a, counts, messages=None):
     nb = len(counts)
     around = max(1, round(300 / a.bucket))
     scores = []
@@ -150,6 +174,13 @@ def find_peaks(a, counts):
             continue
         t = idx * a.bucket
         if any(abs(p["t"] - t) < a.gap for p in peaks):
+            continue
+        # Other games: the spike must sit where viewers clipped that game,
+        # not in a Just Chatting / music part of the same VOD.
+        if not near_window(t, getattr(a, "game_windows", []), getattr(a, "window_radius", 600)):
+            continue
+        # Chat hyping a song or beat is a music-video reaction, not a gameplay moment.
+        if music_share(messages, t, a.bucket) >= 0.08:
             continue
         msgs = counts[idx]
         peaks.append({"t": t, "msgs": int(msgs) if float(msgs).is_integer() else msgs, "score": round(scores[idx], 1)})
@@ -204,6 +235,7 @@ def main(argv=None):
                   file=sys.stderr)
             sys.exit(1)
         counts = bucket_counts(a, messages_used, length)
+        peak_messages = messages
         label = f"{len(messages_used)} chat messages" + (" (reaction filter active)" if a.emotes else "")
     else:
         from ccf import audio
@@ -216,8 +248,11 @@ def main(argv=None):
         counts = audio.loudness_buckets(aud, a.bucket)
         length = len(counts) * a.bucket
         label = "audio loudness (no chat)"
+        peak_messages = None
 
-    peaks = find_peaks(a, counts)
+    peaks = find_peaks(a, counts, peak_messages)
+    if not peaks and a.game_windows:
+        print(f"   ! no chat spike near the {len(a.game_windows)} clipped {a.game} moments of this VOD", flush=True)
     print(f"\n💬 {label}, ⏱ {hms(length)} of stream\n")
     print(ascii_graph(counts, length) + "\n")
     if not peaks:
@@ -280,10 +315,26 @@ def main(argv=None):
             piece.unlink(missing_ok=True)
             continue
 
-        # Prove the footage is the claimed game (GTA 6 clips only; other games
-        # have no verification profile and rely on discovery filters).
+        # Never publish a browser, social feed or someone else's video.
+        ok_screen, screen_reason = gamecheck.screen_is_gameplay(piece)
+        if not ok_screen:
+            print(f"   ! skipping candidate: {screen_reason}", flush=True)
+            piece.unlink(missing_ok=True)
+            continue
+
+        # Prove the footage is the claimed game. GTA 6 keeps its recipe; any
+        # other game needs evidence from THIS moment: the game's name on screen,
+        # or viewers' clips of that game right around it (--game-windows).
+        # Metadata alone (VOD chapters/title cover the whole stream) is not enough.
+        if a.game and a.game != "none" and gamecheck.resolve_game_profile(a.game) is None:
+            print(f"   ! skipping candidate: no way to verify {a.game!r} footage", flush=True)
+            piece.unlink(missing_ok=True)
+            continue
         if gamecheck.resolve_game_profile(a.game) is not None:
-            ok_game, game_reason = gamecheck.verify_clip(piece, expected_game=a.game)
+            strict = a.game != "gta6" and not a.game_windows
+            ok_game, game_reason = gamecheck.verify_clip(piece, require_screen_text=strict, expected_game=a.game)
+            if not ok_game and a.game != "gta6" and a.game_windows and "footage is" not in game_reason:
+                ok_game, game_reason = True, "inside a stretch viewers clipped as " + a.game
             if not ok_game:
                 print(f"   ! skipping candidate: footage check failed ({game_reason})", flush=True)
                 piece.unlink(missing_ok=True)

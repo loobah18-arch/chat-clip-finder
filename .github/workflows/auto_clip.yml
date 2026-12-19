@@ -1,16 +1,26 @@
 name: Auto-Clip Top Game Streams
 
 # One proper Short a day at a fixed time, like AniDoc: 00:00 IST
-# (upload_catalogue.DAILY_SLOT). Rendering starts at ~22:30 IST and the
-# finished Short is held until midnight, then published. Every upload's time
-# and its views at 24h are logged in upload_catalogue.json.
+# (upload_catalogue.DAILY_SLOT). Fully on GitHub, no external trigger.
 #
-# Ticks (UTC): 17:03 = 22:33 IST main run, 17:43 = 23:13 IST backup if GitHub
-# dropped the first, 19:07 = 00:37 IST records yesterday's 24h views (and
-# catches up if both earlier ticks were dropped). A tick that finds today's
-# Short already out just skips.
+# GitHub often starts scheduled runs late (the 19 Dec tick began ~4 h after
+# its cron), so the render window opens 4.5 h before the slot and there are
+# many ticks spread across that window. The first tick that actually starts
+# renders the Short and holds it inside the job until 00:00 IST, then
+# publishes. Later ticks queue behind it (concurrency group) and skip once
+# they see today's Short is out. 19:07 UTC (00:37 IST) is the last catch-up:
+# if every earlier tick was dropped it still publishes, just late.
+#
+# Ticks (UTC -> IST): 14:07 19:37, 14:37 20:07, 15:11 20:41, 15:47 21:17,
+# 16:23 21:53, 17:03 22:33, 17:43 23:13, 19:07 00:37.
+# Scheduled workflows only run from the default branch (main).
 on:
   schedule:
+    - cron: '7 14 * * *'
+    - cron: '37 14 * * *'
+    - cron: '11 15 * * *'
+    - cron: '47 15 * * *'
+    - cron: '23 16 * * *'
     - cron: '3 17 * * *'
     - cron: '43 17 * * *'
     - cron: '7 19 * * *'
@@ -54,7 +64,7 @@ on:
         type: boolean
         default: false
       slot_run:
-        description: 'Run exactly like a scheduled tick (due-time check, safety layers, slot wait; repo vars, other inputs ignored). Use this for the external trigger.'
+        description: 'Run exactly like a scheduled tick (due-time check, safety layers, slot wait; repo vars, other inputs ignored). For testing the schedule by hand.'
         type: boolean
         default: false
       privacy:
@@ -71,10 +81,8 @@ jobs:
   preflight:
     name: 📅 next-upload-due guard + 🕯️ safety layers (Layer 0)
     runs-on: ubuntu-latest
-    # Quick check-up: exits in seconds when it is not time yet; GitHub's frequent
-    # crons retry. No job sleeps for hours -- a sleeping run used to make the
-    # external backup dispatcher think an upload was already in progress, so it
-    # skipped the whole day.
+    # Quick check-up: exits in seconds when it is not time yet or today's Short
+    # is already out. Only the auto-clip job below may hold until the slot.
     timeout-minutes: 10
     permissions:
       contents: write   # saves the 24h view samples (upload_catalogue.json, upload_time_tuner.json)
@@ -141,11 +149,11 @@ jobs:
         id: due
         run: |
           # Plain manual runs proceed (they render; uploading is opt-in).
-          # Scheduled ticks and slot_run dispatches (the external trigger)
-          # proceed from 90 min before the target slot.
+          # Scheduled ticks (and slot_run test dispatches) proceed from
+          # 4.5 h before the target slot; the job holds the Short until then.
           if [ "${{ github.event_name }}" != "schedule" ] && [ "${{ inputs.slot_run }}" != "true" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"; echo "state=manual" >> "$GITHUB_OUTPUT"; exit 0; fi
-          python3 upload_catalogue.py due --lead-minutes 90 --catalogue upload_catalogue.json
+          python3 upload_catalogue.py due --lead-minutes 270 --catalogue upload_catalogue.json
 
       - name: Install lightweight gate dependencies
         # only when this check will actually evaluate the gate; early checks stay seconds-long
@@ -169,8 +177,8 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.proceed == 'true'
     runs-on: ubuntu-latest
-    # Render starts ~90 min before midnight IST, then the Short waits for it.
-    # 360m is GitHub-hosted runners' hard maximum.
+    # Render starts up to 4.5 h before midnight IST, then the Short waits for it
+    # (render ~15-30 min + hold <= 4.5 h). 360m is GitHub-hosted runners' hard maximum.
     timeout-minutes: 360
     permissions:
       contents: write   # saves state/processed.json, upload_history.json, candle_gate_state.json
@@ -436,9 +444,9 @@ jobs:
           EXTRA=()
           [ "$FORCE_UPLOAD" = "true" ] && EXTRA+=(--force)
           RC=0
-          # Scheduled ticks / slot_run: rendering started up to 90 min early,
+          # Scheduled ticks / slot_run: rendering started up to 4.5 h early,
           # so hold the finished Short until its target slot.
-          if [ "$SLOT_RUN" = "true" ]; then python3 upload_catalogue.py wait --max-wait 9000; fi
+          if [ "$SLOT_RUN" = "true" ]; then python3 upload_catalogue.py wait --max-wait 17400; fi
           python3 youtube_uploader.py --posts clips/posts.json --max 1 --privacy "$PRIVACY" "${EXTRA[@]}" || RC=$?
           if [ "$RC" -eq 2 ]; then echo "⏸️ Upload deferred by the Candle Gate."
           elif [ "$RC" -ne 0 ]; then exit $RC; fi

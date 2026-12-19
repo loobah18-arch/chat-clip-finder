@@ -34,7 +34,7 @@ IST = ZoneInfo("Asia/Kolkata")
 DAILY_SLOT = (os.environ.get("DAILY_UPLOAD_SLOT_IST") or "00:00").strip()  # IST "HH:MM"
 SCAN_STEP = timedelta(minutes=30)        # legacy (kept for old helpers)
 MIN_GAP = timedelta(hours=18)            # a late upload never makes the next day's slot skip
-DEFAULT_LEAD = timedelta(minutes=90)     # start rendering this long before the slot
+DEFAULT_LEAD = timedelta(minutes=270)    # start rendering this long before the slot (GitHub crons run late)
 SLOT_MATCH = timedelta(minutes=30)       # upload within this of its target counts for that slot
 VIEW_AGE = timedelta(hours=24)           # views are judged at 24h
 VIEW_EXACT_WINDOW = timedelta(hours=2)   # sampled within 24h..26h counts as exact

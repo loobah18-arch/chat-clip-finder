@@ -135,7 +135,7 @@ GAME_PROFILES = {
     "fortnite": {
         "label": "Fortnite",
         "ignore_other_labels": {"Fortnite"},
-        "markers": re.compile(r"\b(fortnite|victory\s+royale|battle\s+royale|storm|builds|stormy\s+circle)\b", re.I),
+        "markers": re.compile(r"\b(fortnite|victory\s+royale|battle\s+royale|storm\s+(eye|shrinking|forming)|players?\s+left|eliminated|reboot\s+van|lobby\s+(pending|chat)|squad\s+(fill|members))\b", re.I),
     },
     "callofduty": {
         "label": "Call of Duty",
@@ -238,10 +238,20 @@ def metadata_text(video_path) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def screen_text(video_path, frames: int = 8) -> str:
-    """Words printed on screen, sampled across the clip. Empty when OCR is unavailable."""
+_OCR_CACHE = {}
+
+
+def screen_frames_text(video_path, frames: int = 8):
+    """OCR text of each sampled frame (cached per file). Empty list when OCR is unavailable."""
     if not can_read_screen_text():
-        return ""
+        return []
+    path = Path(video_path)
+    try:
+        key = (str(path.resolve()), path.stat().st_mtime, frames)
+    except OSError:
+        return []
+    if key in _OCR_CACHE:
+        return _OCR_CACHE[key]
     import cv2
     import pytesseract
 
@@ -261,7 +271,46 @@ def screen_text(video_path, frames: int = 8) -> str:
                 continue
     finally:
         cap.release()
-    return "\n".join(captions)
+    _OCR_CACHE[key] = captions
+    return captions
+
+
+def screen_text(video_path, frames: int = 8) -> str:
+    """Words printed on screen, sampled across the clip. Empty when OCR is unavailable."""
+    return "\n".join(screen_frames_text(video_path, frames))
+
+
+# Text that shows up when the stream is a browser, a social feed or someone
+# else's video (music-video credits), and never on a game HUD.
+NON_GAME_SCREEN = re.compile(
+    r"(what'?s happening|post your reply|who to follow|subscribe|subscribers|trending|"
+    r"\bfor you\b|\brepost|\bretweet|show more replies|\breplies\b|\bviews\b|"
+    r"directed by|produced by|executive producer|edited by|hosted by|co-?directors?|co-?producers?|production company|title design|lighting design|"
+    r"official (music )?video|\blyrics\b|youtube|twitter|x\.com|tiktok|instagram|reddit|"
+    r"live chat replay|watch later|add to queue|\bshare\b|\bcomments?\b|search)",
+    re.I)
+
+
+def non_game_frame(text: str) -> bool:
+    """A frame showing at least two distinct browser / video-player / credits cues."""
+    hits = {m.group(0).lower() for m in NON_GAME_SCREEN.finditer(text or "")}
+    return len(hits) >= 2
+
+
+def classify_screen(frame_texts) -> tuple:
+    """Pure: (ok, reason) from per-frame OCR text."""
+    frames = [t for t in (frame_texts or [])]
+    if not frames:
+        return True, "on-screen check unavailable"
+    bad = sum(1 for t in frames if non_game_frame(t))
+    if bad >= max(2, round(len(frames) * 0.3)):
+        return False, f"screen is a browser / social feed / video player in {bad} of {len(frames)} frames, not gameplay"
+    return True, f"gameplay screen ({bad} of {len(frames)} frames look like a browser)"
+
+
+def screen_is_gameplay(video_path):
+    """(ok, reason): reject clips where the stream shows a website or someone else's video."""
+    return classify_screen(screen_frames_text(video_path))
 
 
 def classify(meta_text: str = "", on_screen: str = "", ocr_available: bool = True,

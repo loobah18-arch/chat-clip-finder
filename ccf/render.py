@@ -125,15 +125,15 @@ def render(piece, out_path, layout="auto", cam_pos="auto", words=None, hook="", 
 
     sticker_info = None
     sticker_path = None
-    if (caption_style == "ig-comment" or caption_style is None) and ig_comment:
+    if (caption_style == "ig-comment" or caption_style is None) and ig_comment and ig_comment.get("text") and ig_comment.get("username"):
         try:
             from . import sticker
             sticker_path = out_path.with_name(out_path.stem + "_ig_sticker.png")
             sticker_info = sticker.generate_instagram_sticker(
-                username=ig_comment.get("username", "vicecity_daily"),
-                time_ago=ig_comment.get("time", "2h"),
+                username=ig_comment.get("username", ""),
+                time_ago=ig_comment.get("time", "twitch chat"),
                 text=ig_comment.get("text", ""),
-                likes=ig_comment.get("likes", "38.4K"),
+                likes=ig_comment.get("likes", ""),
                 out_path=sticker_path,
                 is_verified=ig_comment.get("verified", False),
             )

@@ -154,5 +154,18 @@
     "game": "fortnite",
     "timestamp": "2026-12-18T21:17:40Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "6LC-ptZVGZw",
+    "title": "\"It's a real thing that happened bro\" — @TimTheTatman in Fortnite 💀",
+    "url": "https://youtube.com/shorts/6LC-ptZVGZw",
+    "source_url": "https://www.twitch.tv/videos/2949925681",
+    "video_path": "clips/01_tw_2949925681/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "fortnite",
+    "timestamp": "2026-12-19T18:38:48Z",
+    "status": "uploaded"
   }
 ]

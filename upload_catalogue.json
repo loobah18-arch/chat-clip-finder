@@ -121,8 +121,10 @@
     "time_et": "2026-12-18 16:17",
     "target_slot_ist": "00:00",
     "game": "fortnite",
-    "views_24h": null,
-    "status": "uploaded"
+    "views_24h": 3,
+    "status": "uploaded",
+    "views_estimated": false,
+    "views_age_hours": 24.76
   },
   {
     "video_id": "6LC-ptZVGZw",

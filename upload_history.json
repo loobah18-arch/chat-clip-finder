@@ -167,5 +167,18 @@
     "game": "fortnite",
     "timestamp": "2026-12-19T18:38:48Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "NA-wL9HuwSE",
+    "title": "\"What is this\" — @tarik in Valorant 💀",
+    "url": "https://youtube.com/shorts/NA-wL9HuwSE",
+    "source_url": "https://www.twitch.tv/videos/2953229890",
+    "video_path": "clips/01_tw_2953229890/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "valorant",
+    "timestamp": "2026-12-20T18:32:20Z",
+    "status": "uploaded"
   }
 ]

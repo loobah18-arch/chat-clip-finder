@@ -256,6 +256,22 @@ class TestChatClipFinder(unittest.TestCase):
             q = titles.ground_to_clip(meta, words=words, chat_messages=[], source_title="", streamer="EmmaLayneToo", game="gta6", kind="shock")
         self.assertIn("Wait what is that", q["title"])
         self.assertIn("@EmmaLayneToo", q["title"])
+        self.assertIn("Did NOT Expect", q["title"])  # says what happens, not a bare quote
+
+    def test_other_game_titles_describe_the_moment(self):
+        from ccf import titles
+        words = [{"w": w} for w in "what is this".split()]
+        t = titles.ground_to_clip({"title": "t", "hook": "h"}, words=words, chat_messages=[], source_title="",
+                                  streamer="tarik", game="valorant", kind="laugh", rank=1)["title"]
+        self.assertTrue(t.startswith('Chat Lost It When @tarik Said "what is this"'), t)
+        self.assertIn("Valorant", t)
+        self.assertNotIn("GTA", t)
+        words = [{"w": w} for w in "he got the headshot and the whole fight flipped".split()]
+        t = titles.ground_to_clip({"title": "t", "hook": "h"}, words=words, chat_messages=[], source_title="",
+                                  streamer="tarik", game="valorant", kind="hype", rank=1)["title"]
+        self.assertIn("Valorant", t)
+        self.assertNotIn("GTA", t)
+        self.assertNotIn("Vice City", t)
 
 
     def test_real_chat_comment_skips_off_topic_and_never_fakes_handles(self):

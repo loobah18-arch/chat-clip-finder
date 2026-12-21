@@ -241,9 +241,17 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         hist = [{"title": "When GTA 6 Physics Decide to Humble You"}, {"title": "Jynxzi: Wait For It..."}]
         with patch("auto_clips._load_upload_history", return_value=hist):
             self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
-        hist.append({"title": "x", "game": "gta6"})
+
+    def test_gta6_gets_three_turns_in_four(self):
+        hist = [{"title": "x", "game": "valorant"}, {"title": "a", "game": "gta6"}, {"title": "b", "game": "gta6"}]
+        with patch("auto_clips._load_upload_history", return_value=hist):
+            self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
+        hist.append({"title": "c", "game": "gta6"})
         with patch("auto_clips._load_upload_history", return_value=hist):
             self.assertEqual(auto_clips.resolve_game("auto"), "other")
+        hist.append({"title": "d", "game": "fortnite"})
+        with patch("auto_clips._load_upload_history", return_value=hist):
+            self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
 
     def test_stream_clip_command_uses_facecam_stack_layout(self):
         cmd = auto_clips.stream_clip_command(

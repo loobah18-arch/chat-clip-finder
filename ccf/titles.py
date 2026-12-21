@@ -428,11 +428,52 @@ def _pick_chat_comment(chat_samples):
     return best if best_score >= 3 else ""
 
 
-def _match_theme(context_text):
+# Moment-describing titles for games other than GTA 6 (the SCENE_THEMES titles
+# all say GTA 6 / Vice City). Only themes that make sense in any game.
+GENERIC_THEME_TITLES = {
+    "combat_shootout": [
+        "That Fight Went 0 to 100 Fast in {game}",
+        "Wait Until You See How This Fight Ended in {game}",
+        "Cleanest Clutch in {game} Right Now",
+    ],
+    "crash_fail": [
+        "Everything Went Wrong in One Second in {game}",
+        "Nobody Saw That Coming in {game}",
+    ],
+    "glitch_bug": [
+        "{game} Just Broke on Live Stream",
+        "Wait... How Did That Even Happen in {game}?",
+    ],
+}
+
+# When no scene theme matches: say what chat did, with the spoken line in it.
+KIND_QUOTE_TITLES = {
+    "laugh": 'Chat Lost It When {who} Said "{quote}"{where}',
+    "shock": '{who} Did NOT Expect This{where}: "{quote}"',
+    "hype": 'Chat Went Crazy When {who} Said "{quote}"{where}',
+    "game": '"{quote}" - Wait for {who}\'s Reaction{where}',
+}
+
+
+def describe_quote_title(quote, handle, game_tag, kind, emoji=""):
+    """A title that tells a scroller what happens (chat's reaction + the line),
+    instead of a bare out-of-context quote."""
+    who = f"@{handle}" if handle else "The Streamer"
+    tpl = KIND_QUOTE_TITLES.get(kind) or KIND_QUOTE_TITLES["game"]
+    for where in ((f" in {game_tag}" if game_tag else ""), ""):
+        t = tpl.format(who=who, quote=quote, where=where) + emoji
+        if len(t) <= 80:
+            return t
+    return t[:90]
+
+
+def _match_theme(context_text, allowed=None):
     """Find the strongest matching SCENE_THEMES entry for the clip's transcript/chat/title."""
     low = context_text.lower()
     best_theme, best_hits = None, 0
     for theme in SCENE_THEMES:
+        if allowed is not None and theme["name"] not in allowed:
+            continue
         hits = sum(1 for kw in theme["keywords"] if re.search(rf"\b{re.escape(kw)}\b", low))
         if hits > best_hits:
             best_theme, best_hits = theme, hits
@@ -508,24 +549,27 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
     clean_handle = who.lstrip("@") if who else ""
 
     context = " ".join(x for x in [transcript_text, " ".join(chat_samples), source_title] if x)
-    # SCENE_THEMES titles all say GTA 6 / Vice City; only use them on GTA 6 clips.
-    theme = _match_theme(context) if game in ("gta6", "gta") else None
+    is_gta6 = game in ("gta6", "gta")
+    # SCENE_THEMES titles all say GTA 6 / Vice City; other games get the
+    # game-neutral versions of the themes that fit any game.
+    theme = _match_theme(context) if is_gta6 else _match_theme(context, allowed=GENERIC_THEME_TITLES)
     rnd = random.Random(rank + len(transcript_text))
     emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
     quote = _extract_punchy_quote(transcript_text)
+    game_tag = "GTA 6" if is_gta6 else (_game_label(game) if game not in ("none", "") else "")
+    if game_tag == "Stream":
+        game_tag = ""
     if theme:
-        base_title = rnd.choice(theme["titles"])
+        if is_gta6:
+            base_title = rnd.choice(theme["titles"])
+        else:
+            base_title = rnd.choice(GENERIC_THEME_TITLES[theme["name"]]).format(game=game_tag or "This Game")
         if clean_handle and clean_handle.lower() not in base_title.lower():
             updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
         else:
             updated["title"] = f"{base_title}{emoji}"[:90]
     elif quote:
-        game_tag = "GTA 6" if game in ("gta6", "gta") else _game_label(game)
-        who_part = f"@{clean_handle}" if clean_handle else ""
-        where = f"in {game_tag}" if game_tag and game not in ("none", "") else ""
-        tail = " ".join(x for x in (who_part, where) if x)
-        updated["title"] = (f"\"{quote}\" — {tail}" if tail else f"\"{quote}\"") + emoji
-        updated["title"] = updated["title"][:90]
+        updated["title"] = describe_quote_title(quote, clean_handle, game_tag, kind, emoji)
 
     # The comment sticker is a real viewer's chat message under their own
     # Twitch name, or nothing at all.

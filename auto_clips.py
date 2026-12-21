@@ -66,8 +66,11 @@ def resolve_mode(requested_mode: str, history_path: Path = Path("upload_history.
     return "viceprint" if str(requested_mode).lower() == "viceprint" else "stream"
 
 
+GTA6_STREAK = 3  # GTA 6 uploads in a row before one other-game turn
+
+
 def resolve_game(requested: str, history_path: Path = Path("upload_history.json")) -> str:
-    """50/50 ratio: GTA6 half the time, other (non-GTA6) games half the time.
+    """3:1 mix: GTA 6 three turns in four, other (non-GTA6) games the fourth.
     'Other' means the popular streamers in streamers.txt playing games other than GTA 6."""
     if requested and str(requested).lower() not in ("auto", ""):
         return requested
@@ -79,10 +82,13 @@ def resolve_game(requested: str, history_path: Path = Path("upload_history.json"
         # Older history has no game field: read it from the title. (Defaulting
         # every untagged upload to GTA 6 made every turn an 'other' turn.)
         return bool(re.search(r"gta\s?6|gta\s?vi|vice\s+city|lucia|leonida", str(rec.get("title", "")), re.I))
-    gta = sum(1 for r in records if is_gta(r))
-    other = sum(1 for r in records if not is_gta(r))
-    # keep ~50/50
-    return "gta6" if gta <= other else "other"
+    # GTA 6 Shorts are what the channel's audience watches (Dec 2026: ~7.9K views
+    # vs 1-5 for other games), so GTA 6 gets three turns in four: an "other"
+    # turn only comes after three GTA 6 uploads in a row.
+    recent = [r for r in records if str(r.get("status", "uploaded")) == "uploaded"][-GTA6_STREAK:]
+    if len(recent) == GTA6_STREAK and all(is_gta(r) for r in recent):
+        return "other"
+    return "gta6"
 
 
 def _uploaded_source_ids(records: List[Dict[str, Any]]) -> set:
@@ -552,7 +558,7 @@ def main(argv=None):
         i = argv.index("--")
         argv, passthru = argv[:i], argv[i + 1:]
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--game", default="auto", help='"auto" = 50/50 GTA6 vs other games (default). Or set a specific game name.')
+    p.add_argument("--game", default="auto", help='"auto" = 3:1 GTA6 vs other games (default). Or set a specific game name.')
     p.add_argument("--count", type=int, default=1, help="how many new streams/videos to clip (default 1)")
     p.add_argument("--top", type=int, default=1, help="Shorts per stream/video (default 1)")
     p.add_argument("--min-views", type=int, default=1000)
@@ -569,11 +575,11 @@ def main(argv=None):
     p.add_argument("--list", action="store_true", help="only print what would be picked")
     a = p.parse_args(argv)
 
-    # 50/50 ratio by default: half GTA6, half other games. Only followed/popular streamers from streamers.txt are clipped.
+    # 3:1 mix by default: GTA 6 three turns in four, other games the fourth. Only followed/popular streamers from streamers.txt are clipped.
     original_game = a.game
     a.game = resolve_game(a.game)
     if str(original_game).lower() in ("auto",""):
-        print(f"🎯 [Game mix] 50/50 ratio selected game: {a.game}", flush=True)
+        print(f"🎯 [Game mix] 3:1 GTA 6 mix selected game: {a.game}", flush=True)
 
     cookies = sources.find_cookies(a.cookies)
     proxy = a.proxy or os.environ.get("YOUTUBE_PROXY")

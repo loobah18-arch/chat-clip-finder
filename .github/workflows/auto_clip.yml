@@ -263,62 +263,6 @@ jobs:
             echo "visitor_data=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: YouTube cookies (from repo secrets)
-        env:
-          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-          # Optional second login. Cookies expire after weeks, so a stale primary set
-          # falls back to this backup instead of failing the run.
-          YOUTUBE_COOKIES_2: ${{ secrets.YOUTUBE_COOKIES_2 }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from ccf.cookie_manager import CookieManager
-
-          candidates = [("primary", os.environ.get("YOUTUBE_COOKIES", "")),
-                        ("backup", os.environ.get("YOUTUBE_COOKIES_2", ""))]
-          candidates = [(name, raw.strip()) for name, raw in candidates if raw.strip()]
-          chosen = None
-          for name, raw in candidates:
-              info = CookieManager.validate_cookies_content(CookieManager.decode_cookie_data(raw))
-              print(f"🍪 {name} cookies: valid={info['valid']}, expired={info['expired_count']}")
-              if info["valid"] and info["expired_count"] == 0:
-                  chosen = (name, raw)
-                  break
-              if chosen is None:
-                  chosen = (name, raw)  # best effort if nothing is clean
-          if chosen:
-              CookieManager.export_cookie_file(chosen[1], "youtube_cookies.txt")
-              print(f"🍪 Exported youtube_cookies.txt from {chosen[0]} cookies")
-              if chosen[0] != "primary":
-                  print("::warning title=Using backup YouTube cookies::The primary cookie set is invalid or expired; the backup set is being used. Refresh YOUTUBE_COOKIES when you can.")
-          else:
-              print("No YOUTUBE_COOKIES secret: YouTube may ask to sign in")
-          PY
-
-      - name: Verify YouTube cookies work
-        id: cookie_check
-        continue-on-error: true
-        env:
-          YOUTUBE_PROXY: ${{ secrets.YOUTUBE_PROXY }}
-          YT_PO_TOKEN: ${{ steps.pot_gen.outputs.po_token }}
-          YT_VISITOR_DATA: ${{ steps.pot_gen.outputs.visitor_data }}
-        run: |
-          set +e
-          python3 check_youtube_cookies.py --cookies youtube_cookies.txt
-          RC=$?
-          echo "rc=$RC" >> "$GITHUB_OUTPUT"
-          if [ "$RC" -eq 0 ]; then
-            echo "✅ YouTube cookies are working."
-            echo "### ✅ YouTube cookies: WORKING" >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$RC" -eq 2 ]; then
-            echo "::warning title=No YouTube cookies::No cookies file was found/exported."
-            echo "### ⚠️ YouTube cookies: NOT FOUND" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning title=YouTube cookies blocked/not working::YouTube probe failed (bot-check or invalid cookies). See logs above."
-            echo "### ❌ YouTube cookies: BLOCKED / NOT WORKING" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          exit 0
-
       - name: Download TwitchDownloaderCLI
         run: |
           URL="https://github.com/lay295/TwitchDownloader/releases/download/1.55.2/TwitchDownloaderCLI-1.55.2-Linux-x64.zip"
@@ -381,7 +325,7 @@ jobs:
           read -r NODE STATE <<< "$(python3 -m ccf.phone_route resolve "${TS_EXIT_NODE:-}" || true)" || true
           NODE="${NODE:-}"; STATE="${STATE:-}"
           if [ -z "$NODE" ]; then
-            echo "::warning title=Phone offline::No Tailscale exit node found. Using cookies + PO token fallback."
+            echo "::warning title=Phone offline::No Tailscale exit node found. Using PO token fallback."
             exit 0
           fi
           if [ "$STATE" != "online" ]; then
@@ -395,7 +339,7 @@ jobs:
             echo "PHONE_EXIT_NODE=$NODE" >> "$GITHUB_ENV"
             sudo tailscale set --exit-node= || true
           else
-            echo "::warning title=Phone route failed::Exit node $NODE did not pass traffic; using cookies + PO token fallback."
+            echo "::warning title=Phone route failed::Exit node $NODE did not pass traffic; using PO token fallback."
             sudo tailscale set --exit-node= || true
           fi
 
@@ -404,7 +348,6 @@ jobs:
           YOUTUBE_PROXY: ${{ secrets.YOUTUBE_PROXY }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YT_PO_TOKEN: ${{ steps.pot_gen.outputs.po_token }}
           YT_VISITOR_DATA: ${{ steps.pot_gen.outputs.visitor_data }}
         run: |
@@ -413,7 +356,6 @@ jobs:
           [ "$LIST_ONLY" = "true" ] && ARGS+=(--list)
           RC=0
           python3 auto_clips.py "${ARGS[@]}" || RC=$?
-          rm -f youtube_cookies.txt
           ls -lhR clips/ 2>/dev/null | head -50
           if [ "$RC" -eq 3 ]; then
             echo "::error title=No clip today::No eligible Shorts could be generated this cycle."

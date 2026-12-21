@@ -466,67 +466,6 @@ def _pronoun_hint(transcript_text, chat_samples, source_title):
     return "neutral (use streamer @handle or gender-neutral wording; do NOT guess he/she)"
 
 
-def _groq_ground(transcript_text, chat_samples, source_title, streamer, game):
-    """Use Groq LLM (when GROQ_API_KEY is set) to write viral, clip-accurate title, hook & IG comment."""
-    api_key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not api_key or (not transcript_text and not chat_samples and not source_title):
-        return None
-    handle = f"@{streamer.lstrip('@')}" if streamer else "the streamer"
-    pronouns = _pronoun_hint(transcript_text, chat_samples, source_title)
-    prompt = (
-        "You are a viral YouTube Shorts & Instagram Reels copywriter for gaming clips.\n"
-        "GOAL: Write a scroll-stopping, clickbaity (but grounded) title and short hook that match THIS EXACT CLIP.\n"
-        "STRICT RULES:\n"
-        "1. Ground every detail ONLY in the spoken transcript, viewer chat, and stream title below.\n"
-        "2. Make it catchy/clickbait with a curiosity gap or punchline (e.g. 'Wait Until @handle Opens This Crate in GTA 6 👀' or 'She Actually Stole the Supercar Like Nothing Happened 🔥'). Never write dry boring summaries.\n"
-        "3. NEVER invent fake events (no 'physics fail', 'folded like laundry', '5 stars', or 'paused the game' unless explicitly in transcript/chat).\n"
-        f"4. Pronouns cue: {pronouns}.\n"
-        f"5. The ig_comment MUST strictly relate to this specific streamer/clip moment: mention the streamer ({handle}) or the exact thing that happens in this clip. No generic comments.\n"
-        "6. Constraints: title <= 68 chars (include 1 catchy emoji); ig_comment <= 92 chars (authentic trendy Reels/TikTok comment vibe, lowercase, 1-2 emojis, punchy/clickbaity); hook <= 28 chars (ALL CAPS 3-5 words).\n"
-        "7. Return ONLY valid JSON: {\"title\": \"...\", \"ig_comment\": \"...\", \"hook\": \"...\"}\n\n"
-        f"Game: {game}\n"
-        f"Streamer: {handle}\n"
-        f"Stream title: {source_title[:120]}\n"
-        f"Spoken transcript: {transcript_text[:900]}\n"
-        f"Viewer chat during spike: {' | '.join(chat_samples[:10])}\n"
-    )
-    low_ctx = f"{transcript_text} {' '.join(chat_samples)}".lower()
-    for model in ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"):
-        body = json.dumps({
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.65,
-            "max_tokens": 180,
-            "response_format": {"type": "json_object"},
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            "https://api.groq.com/openai/v1/chat/completions",
-            data=body,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "User-Agent": "chat-clip-finder/1.0",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            content = data["choices"][0]["message"]["content"]
-            parsed = json.loads(content)
-            title = re.sub(r"\s+", " ", str(parsed.get("title", "")).strip())[:90]
-            comment = re.sub(r"\s+", " ", str(parsed.get("ig_comment", "")).strip())[:100]
-            hook = re.sub(r"\s+", " ", str(parsed.get("hook", "")).strip()).upper()[:32]
-            low_combined = f"{title} {comment}".lower()
-            if any(bad in low_combined and bad not in low_ctx for bad in _BANNED_UNGROUNDED):
-                continue
-            if title:
-                return {"title": title, "ig_comment": comment, "hook": hook}
-        except Exception:
-            continue
-    return None
-
-
 GAME_LABELS = {
     "gta5": "GTA 5", "rdr2": "Red Dead Redemption 2", "cyberpunk2077": "Cyberpunk 2077",
     "eldenring": "Elden Ring", "skyrim": "Skyrim", "spiderman": "Spider-Man",
@@ -568,31 +507,25 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
     who = streamer.strip()
     clean_handle = who.lstrip("@") if who else ""
 
-    llm_pick = _groq_ground(transcript_text, chat_samples, source_title, streamer, game)
-    if llm_pick:
-        updated["title"] = llm_pick["title"]
-        if llm_pick.get("hook"):
-            updated["hook"] = llm_pick["hook"]
-    else:
-        context = " ".join(x for x in [transcript_text, " ".join(chat_samples), source_title] if x)
-        # SCENE_THEMES titles all say GTA 6 / Vice City; only use them on GTA 6 clips.
-        theme = _match_theme(context) if game in ("gta6", "gta") else None
-        rnd = random.Random(rank + len(transcript_text))
-        emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
-        quote = _extract_punchy_quote(transcript_text)
-        if theme:
-            base_title = rnd.choice(theme["titles"])
-            if clean_handle and clean_handle.lower() not in base_title.lower():
-                updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
-            else:
-                updated["title"] = f"{base_title}{emoji}"[:90]
-        elif quote:
-            game_tag = "GTA 6" if game in ("gta6", "gta") else _game_label(game)
-            who_part = f"@{clean_handle}" if clean_handle else ""
-            where = f"in {game_tag}" if game_tag and game not in ("none", "") else ""
-            tail = " ".join(x for x in (who_part, where) if x)
-            updated["title"] = (f"\"{quote}\" — {tail}" if tail else f"\"{quote}\"") + emoji
-            updated["title"] = updated["title"][:90]
+    context = " ".join(x for x in [transcript_text, " ".join(chat_samples), source_title] if x)
+    # SCENE_THEMES titles all say GTA 6 / Vice City; only use them on GTA 6 clips.
+    theme = _match_theme(context) if game in ("gta6", "gta") else None
+    rnd = random.Random(rank + len(transcript_text))
+    emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
+    quote = _extract_punchy_quote(transcript_text)
+    if theme:
+        base_title = rnd.choice(theme["titles"])
+        if clean_handle and clean_handle.lower() not in base_title.lower():
+            updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
+        else:
+            updated["title"] = f"{base_title}{emoji}"[:90]
+    elif quote:
+        game_tag = "GTA 6" if game in ("gta6", "gta") else _game_label(game)
+        who_part = f"@{clean_handle}" if clean_handle else ""
+        where = f"in {game_tag}" if game_tag and game not in ("none", "") else ""
+        tail = " ".join(x for x in (who_part, where) if x)
+        updated["title"] = (f"\"{quote}\" — {tail}" if tail else f"\"{quote}\"") + emoji
+        updated["title"] = updated["title"][:90]
 
     # The comment sticker is a real viewer's chat message under their own
     # Twitch name, or nothing at all.

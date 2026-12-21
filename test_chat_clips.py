@@ -243,7 +243,7 @@ class TestChatClipFinder(unittest.TestCase):
         # No real viewer comment in chat -> no sticker (never an invented one).
         self.assertIsNone(grounded["ig_comment"])
 
-    def test_ground_to_clip_spoken_quote_and_groq_mock(self):
+    def test_ground_to_clip_spoken_quote(self):
         from ccf import titles
         meta = titles.make(1, "shock", "", "EmmaLayneToo", "gta6")
         words = [
@@ -257,22 +257,6 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertIn("Wait what is that", q["title"])
         self.assertIn("@EmmaLayneToo", q["title"])
 
-        fake_resp = mock.MagicMock()
-        fake_resp.read.return_value = json.dumps({
-            "choices": [{"message": {"content": json.dumps({
-                "title": "She Found THIS Inside the Crate in GTA 6 👀",
-                "ig_comment": "not @emmalaynetoo taking the supercar in 2 seconds 😭🔥",
-                "hook": "WAIT FOR THE CRATE",
-            })}}]
-        }).encode("utf-8")
-        fake_resp.__enter__.return_value = fake_resp
-        with mock.patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}, clear=False), \
-             mock.patch("urllib.request.urlopen", return_value=fake_resp):
-            g = titles.ground_to_clip(meta, words=words, chat_messages=[], source_title="Lucia Cosplay", streamer="EmmaLayneToo", game="gta6", kind="shock")
-        self.assertEqual(g["title"], "She Found THIS Inside the Crate in GTA 6 👀")
-        # The LLM's made-up comment is never shown as a viewer comment.
-        self.assertIsNone(g["ig_comment"])
-        self.assertEqual(g["hook"], "WAIT FOR THE CRATE")
 
     def test_real_chat_comment_skips_off_topic_and_never_fakes_handles(self):
         from ccf import titles

@@ -147,7 +147,9 @@
     "time_et": "2026-12-20 13:32",
     "target_slot_ist": "00:00",
     "game": "valorant",
-    "views_24h": null,
-    "status": "uploaded"
+    "views_24h": 3,
+    "status": "uploaded",
+    "views_estimated": true,
+    "views_age_hours": 27.49
   }
 ]

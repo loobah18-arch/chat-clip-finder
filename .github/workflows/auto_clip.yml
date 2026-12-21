@@ -74,7 +74,7 @@ on:
         options: [public, unlisted, private]
 
 concurrency:
-  group: auto-clip
+  group: auto-clip-preview
   cancel-in-progress: false
 
 jobs:

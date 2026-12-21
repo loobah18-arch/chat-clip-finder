@@ -14,10 +14,10 @@
       "can_upload": true,
       "requires_spacing_sleep": false,
       "spacing_sleep_seconds": 0,
-      "elapsed_hours": 23.88,
+      "elapsed_hours": 27.72,
       "min_spacing_hours": 18.0,
       "remaining_hours": 0.0,
-      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 23.9h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
+      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 27.7h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
     },
     "layer1": {
       "layer": 1,
@@ -25,24 +25,24 @@
       "can_upload": true,
       "requires_timer": false,
       "timer_seconds": 3600,
-      "total_views": 1,
-      "elapsed_hours": 23.88,
+      "total_views": 3,
+      "elapsed_hours": 27.72,
       "threshold_views": 2000,
       "window_hours": 24.0,
-      "is_early_window": true,
+      "is_early_window": false,
       "has_early_momentum": false,
       "is_near_threshold": false,
-      "recommendation": "Video has 1 views in 23.9h (< 2,000 threshold). Layer 1 cleared; evaluating under Layer 2."
+      "recommendation": "Video is past the initial 24h window (27.7h elapsed). Layer 1 passed; evaluating under Layer 2."
     },
     "layer2": {
       "decision": "UPLOAD_CLEARED",
       "can_upload": true,
-      "consecutive_hours_below": 12,
+      "consecutive_hours_below": 13,
       "required_hours": 24,
       "threshold": 2500,
       "current_hourly_rate": 0,
       "peak_hourly_rate": 32,
-      "total_candles": 12,
+      "total_candles": 13,
       "recommendation": "Active Short velocity (0 views/hr, peak: 32/hr) is below 2,500 views/hr threshold. Cleared to upload next video."
     }
   },
@@ -58,14 +58,15 @@
     0,
     0,
     0,
+    0,
     0
   ],
   "last_snapshot": {
-    "video_id": "6LC-ptZVGZw",
-    "title": "\"It's a real thing that happened bro\" \u2014 @TimTheTatman in Fortnite \ud83d\udc80 #Shorts",
-    "total_views": 1,
-    "timestamp": "2026-12-20T18:32:18.201844+00:00",
+    "video_id": "NA-wL9HuwSE",
+    "title": "\"What is this\" \u2014 @tarik in Valorant \ud83d\udc80 #Shorts",
+    "total_views": 3,
+    "timestamp": "2026-12-21T22:15:52.330609+00:00",
     "hourly_velocity": 0,
-    "elapsed_hours": 23.88
+    "elapsed_hours": 27.72
   }
 }

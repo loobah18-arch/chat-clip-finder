@@ -180,5 +180,18 @@
     "game": "valorant",
     "timestamp": "2026-12-20T18:32:20Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "4V5y2QGlDoU",
+    "title": "Chat Went Crazy When @CashNastyGaming Said \"Thank you brother\" in GTA 6 🔥",
+    "url": "https://youtube.com/shorts/4V5y2QGlDoU",
+    "source_url": "https://www.twitch.tv/videos/2964631474",
+    "video_path": "clips/01_streamer_fallback/fallback_05_tw_2964631474/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "gta6",
+    "timestamp": "2026-12-21T22:15:54Z",
+    "status": "uploaded"
   }
 ]

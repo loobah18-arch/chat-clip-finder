@@ -204,7 +204,7 @@ def stream_clip_command(c: Dict[str, Any], sub: Path, game: str, top: int, whisp
     # a spike (that is how the chess/OBS Short was chosen).
     if game != "gta6":
         cmd.append("--emotes")
-    if game != "gta6" and c.get("game_windows"):
+    if c.get("game_windows"):
         # only look for chat spikes where viewers clipped this game
         cmd += ["--game-windows", ",".join(str(int(t)) for t in c["game_windows"])]
     cmd += ["--require-cam"] if require_cam else ["--no-require-cam"]

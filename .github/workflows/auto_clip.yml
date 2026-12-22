@@ -185,6 +185,8 @@ jobs:
     env:
       # slot_run=true: exactly a scheduled run, so the other dispatch inputs are ignored
       # and the repo variables / scheduled defaults apply
+      # Twitch-only: never wait for the phone exit node (it was for YouTube downloads).
+      PHONE_WAIT_MINUTES: '0'
       SLOT_RUN: ${{ github.event_name == 'schedule' || inputs.slot_run == true }}
       GAME: ${{ (inputs.slot_run && (vars.AUTO_GAME || 'auto')) || inputs.game || vars.AUTO_GAME || 'auto' }}
       COUNT: ${{ (inputs.slot_run && '1') || inputs.count || '1' }}

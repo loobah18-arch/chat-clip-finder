@@ -710,6 +710,16 @@ def main(argv=None):
                 cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
                 tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
             )
+        elif not all_posts:
+            # A GTA 6 turn with no moment PROVEN to be GTA 6 must not cost the
+            # day (23 Dec: zero uploads). Post a verified other-game clip instead.
+            print("\n⚠️ No proven GTA 6 clip today; making a verified other-game Short so the day still gets one.", flush=True)
+            all_posts = produce_streamer_fallback(
+                out_root / "02_streamer_fallback_other", state, _seen_success_ids(state) | attempted,
+                game="other", count=a.count, top=a.top, min_views=a.min_views,
+                cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
+                tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
+            )
 
     if not all_posts:
         print("\n⚠️ No usable Shorts could be generated today.", flush=True)

@@ -193,5 +193,18 @@
     "game": "gta6",
     "timestamp": "2026-12-21T22:15:54Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "SZkRRhTKdmo",
+    "title": "@Kwoli: Cracking the Container for a Supercar in GTA 6",
+    "url": "https://youtube.com/shorts/SZkRRhTKdmo",
+    "source_url": "https://www.twitch.tv/videos/2965859513",
+    "video_path": "clips/03_streamer_fallback_relaxed/fallback_01_tw_2965859513/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "gta6",
+    "timestamp": "2026-12-23T04:42:48Z",
+    "status": "uploaded"
   }
 ]

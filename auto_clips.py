@@ -722,6 +722,21 @@ def main(argv=None):
             )
 
     if not all_posts:
+        # Final pass so the day is never empty: stream title/category may confirm
+        # GTA 6, but footage that names another game on screen is still rejected.
+        print("\n⚠️ Nothing passed the strict check; last pass with metadata-confirmed GTA 6.", flush=True)
+        os.environ["CCF_RELAX_GAMECHECK"] = "1"
+        try:
+            all_posts = produce_streamer_fallback(
+                out_root / "03_streamer_fallback_relaxed", state, _seen_success_ids(state) | attempted,
+                game="gta6", count=a.count, top=a.top, min_views=a.min_views,
+                cookies=cookies, proxy=proxy, whisper_model=a.whisper_model,
+                tdl=a.tdl, streamers_file=a.streamers, require_cam=True, passthru=passthru,
+            )
+        finally:
+            os.environ.pop("CCF_RELAX_GAMECHECK", None)
+
+    if not all_posts:
         print("\n⚠️ No usable Shorts could be generated today.", flush=True)
         return EXIT_NO_CLIPS
 

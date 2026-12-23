@@ -406,7 +406,9 @@ def pick_real_chat_comment(chat_messages, transcript_text="", streamer=""):
         score += min(3, 2 * len(overlap))  # mentions what was actually said
         if score > best_score:
             best, best_score = {"text": text[:100], "username": author}, score
-    return best if best_score >= 3 else None
+    # Prefer a message that clearly reacts (score >= 3), but never ship a Short
+    # without the comment sticker: any real, clean viewer message beats none.
+    return best
 
 
 def _pick_chat_comment(chat_samples):

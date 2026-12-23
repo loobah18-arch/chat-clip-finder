@@ -42,6 +42,7 @@ Making the Short:
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -334,7 +335,9 @@ def main(argv=None):
             # Every game, GTA 6 included, needs proof from THIS moment: the game
             # on screen, or viewers' clips of it nearby. (A "GTA 6 after" stream
             # title once let another game's footage go out as GTA 6.)
-            strict = not a.game_windows
+            # Last-resort pass (CCF_RELAX_GAMECHECK=1): metadata may confirm the
+            # game, but anything showing another game on screen is still rejected.
+            strict = not a.game_windows and os.environ.get("CCF_RELAX_GAMECHECK") != "1"
             ok_game, game_reason = gamecheck.verify_clip(piece, require_screen_text=strict, expected_game=a.game)
             if not ok_game and a.game_windows and "footage is" not in game_reason:
                 ok_game, game_reason = True, "inside a stretch viewers clipped as " + a.game

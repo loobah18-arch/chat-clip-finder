@@ -219,5 +219,18 @@
     "game": "gta6",
     "timestamp": "2026-12-24T20:04:51Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "Z78oWoOMHuI",
+    "title": "@shroud: That Fight Went 0 to 100 Fast in Fortnite 💀",
+    "url": "https://youtube.com/shorts/Z78oWoOMHuI",
+    "source_url": "https://www.twitch.tv/videos/2961366086",
+    "video_path": "clips/01_tw_2961366086/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "fortnite",
+    "timestamp": "2026-12-25T19:53:23Z",
+    "status": "uploaded"
   }
 ]

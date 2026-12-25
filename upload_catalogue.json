@@ -186,8 +186,10 @@
     "time_et": "2026-12-24 15:04",
     "target_slot_ist": "00:00",
     "game": "gta6",
-    "views_24h": null,
-    "status": "uploaded"
+    "views_24h": 0,
+    "status": "uploaded",
+    "views_estimated": false,
+    "views_age_hours": 24.0
   },
   {
     "video_id": "Z78oWoOMHuI",

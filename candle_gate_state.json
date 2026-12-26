@@ -14,10 +14,10 @@
       "can_upload": true,
       "requires_spacing_sleep": false,
       "spacing_sleep_seconds": 0,
-      "elapsed_hours": 23.8,
+      "elapsed_hours": 23.03,
       "min_spacing_hours": 18.0,
       "remaining_hours": 0.0,
-      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 23.8h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
+      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 23.0h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
     },
     "layer1": {
       "layer": 1,
@@ -25,24 +25,24 @@
       "can_upload": true,
       "requires_timer": false,
       "timer_seconds": 3600,
-      "total_views": 0,
-      "elapsed_hours": 23.8,
+      "total_views": 1,
+      "elapsed_hours": 23.03,
       "threshold_views": 2000,
       "window_hours": 24.0,
       "is_early_window": true,
       "has_early_momentum": false,
       "is_near_threshold": false,
-      "recommendation": "Video has 0 views in 23.8h (< 2,000 threshold). Layer 1 cleared; evaluating under Layer 2."
+      "recommendation": "Video has 1 views in 23.0h (< 2,000 threshold). Layer 1 cleared; evaluating under Layer 2."
     },
     "layer2": {
       "decision": "UPLOAD_CLEARED",
       "can_upload": true,
-      "consecutive_hours_below": 16,
+      "consecutive_hours_below": 17,
       "required_hours": 24,
       "threshold": 2500,
       "current_hourly_rate": 0,
       "peak_hourly_rate": 32,
-      "total_candles": 16,
+      "total_candles": 17,
       "recommendation": "Active Short velocity (0 views/hr, peak: 32/hr) is below 2,500 views/hr threshold. Cleared to upload next video."
     }
   },
@@ -62,14 +62,15 @@
     0,
     0,
     0,
+    0,
     0
   ],
   "last_snapshot": {
-    "video_id": "an0uxlP1HuY",
-    "title": "@parkenharbor: The Sneakiest Car Steal in GTA 6 \ud83d\udc80 #Shorts",
-    "total_views": 0,
-    "timestamp": "2026-12-25T19:53:20.961548+00:00",
+    "video_id": "Z78oWoOMHuI",
+    "title": "@shroud: That Fight Went 0 to 100 Fast in Fortnite \ud83d\udc80 #Shorts",
+    "total_views": 1,
+    "timestamp": "2026-12-26T18:55:32.805707+00:00",
     "hourly_velocity": 0,
-    "elapsed_hours": 23.8
+    "elapsed_hours": 23.03
   }
 }

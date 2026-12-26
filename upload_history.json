@@ -232,5 +232,18 @@
     "game": "fortnite",
     "timestamp": "2026-12-25T19:53:23Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "o5d2m8quk4c",
+    "title": "@LuckyChamu: Cleanest Heist Getaway in Vice City",
+    "url": "https://youtube.com/shorts/o5d2m8quk4c",
+    "source_url": "https://www.twitch.tv/videos/2968920495",
+    "video_path": "clips/03_streamer_fallback_relaxed/fallback_02_tw_2968920495/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "gta6",
+    "timestamp": "2026-12-26T18:55:36Z",
+    "status": "uploaded"
   }
 ]

@@ -225,7 +225,9 @@
     "time_et": "2026-12-27 13:59",
     "target_slot_ist": "00:00",
     "game": "gta6",
-    "views_24h": null,
-    "status": "uploaded"
+    "views_24h": 0,
+    "status": "uploaded",
+    "views_estimated": true,
+    "views_age_hours": 28.78
   }
 ]

@@ -271,5 +271,18 @@
     "game": "gta6",
     "timestamp": "2026-12-28T23:52:50Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "A00xMVmIDOk",
+    "title": "tarik: I Can't Breathe 💀",
+    "url": "https://youtube.com/shorts/A00xMVmIDOk",
+    "source_url": "https://www.twitch.tv/videos/2966130770",
+    "video_path": "clips/01_tw_2966130770/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "valorant",
+    "timestamp": "2026-12-29T21:19:30Z",
+    "status": "uploaded"
   }
 ]

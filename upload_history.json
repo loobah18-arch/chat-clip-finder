@@ -284,5 +284,18 @@
     "game": "valorant",
     "timestamp": "2026-12-29T21:19:30Z",
     "status": "uploaded"
+  },
+  {
+    "video_id": "linTPA8ihoM",
+    "title": "@Nezba: Wait Until the Container Opens in GTA 6 🚨",
+    "url": "https://youtube.com/shorts/linTPA8ihoM",
+    "source_url": "https://www.twitch.tv/videos/2972518918",
+    "video_path": "clips/01_streamer_fallback/fallback_07_tw_2972518918/clip_01.mp4",
+    "privacy": "public",
+    "mode": "stream",
+    "layout": "stack",
+    "game": "gta6",
+    "timestamp": "2026-12-30T20:47:50Z",
+    "status": "uploaded"
   }
 ]

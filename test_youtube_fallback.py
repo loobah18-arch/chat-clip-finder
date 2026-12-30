@@ -242,16 +242,16 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         with patch("auto_clips._load_upload_history", return_value=hist):
             self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
 
-    def test_gta6_gets_three_turns_in_four(self):
-        hist = [{"title": "x", "game": "valorant"}, {"title": "a", "game": "gta6"}, {"title": "b", "game": "gta6"}]
+    def test_game_mix_alternates_gta6_and_other(self):
+        hist = [{"title": "x", "game": "valorant"}, {"title": "a", "game": "gta6"}]
+        with patch("auto_clips._load_upload_history", return_value=hist):
+            self.assertEqual(auto_clips.resolve_game("auto"), "other")
+        hist.append({"title": "b", "game": "fortnite"})
         with patch("auto_clips._load_upload_history", return_value=hist):
             self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
         hist.append({"title": "c", "game": "gta6"})
         with patch("auto_clips._load_upload_history", return_value=hist):
             self.assertEqual(auto_clips.resolve_game("auto"), "other")
-        hist.append({"title": "d", "game": "fortnite"})
-        with patch("auto_clips._load_upload_history", return_value=hist):
-            self.assertEqual(auto_clips.resolve_game("auto"), "gta6")
 
     def test_stream_clip_command_uses_facecam_stack_layout(self):
         cmd = auto_clips.stream_clip_command(
@@ -264,6 +264,13 @@ class TestBotBlockUsesStreamerClipsOnly(unittest.TestCase):
         self.assertNotIn("viceprint", cmd)
         self.assertIn("--tdl", cmd)
         self.assertNotIn("--emotes", cmd)  # GTA 6 keeps the original spike recipe
+        gta6 = auto_clips.stream_clip_command(
+            {"id": "tw:3", "url": "https://twitch.tv/videos/3", "channel": "Cupahnoodle",
+             "platform": "twitch", "title": "GTA VI (80%)", "category_gta6": True},
+            Path("clips/03"), "gta6", 1, "small", None, None, "TwitchDownloaderCLI",
+        )
+        self.assertIn("--source-verified", gta6)
+        self.assertEqual(gta6[gta6.index("--source-title") + 1], "GTA VI (80%)")
         other = auto_clips.stream_clip_command(
             {"id": "tw:2", "url": "https://twitch.tv/videos/2", "channel": "Shroud",
              "platform": "twitch", "game": "cyberpunk2077"},

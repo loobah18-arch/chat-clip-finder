@@ -61,6 +61,28 @@ class TestClassify(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("unavailable", reason)
 
+    def test_verified_gta6_source_does_not_need_game_name_on_screen(self):
+        # Real GTA 6 gameplay does not print "GTA 6" on screen; category/title
+        # proof is accepted unless the footage names another game.
+        ok, reason = classify(
+            "category: GTA 6\ntitle: robbing every big bank in a row",
+            "BANK ROBBERY COMPLETE",
+            require_screen_text=True, expected_game="gta6", verified_source=True,
+        )
+        self.assertTrue(ok)
+        self.assertIn("verified source", reason)
+        # An unverified title claim still needs on-screen proof.
+        ok, _ = classify("title: GTA 6 gameplay", "", require_screen_text=True,
+                         expected_game="gta6")
+        self.assertFalse(ok)
+        # Another game on screen still vetoes a verified GTA 6 source.
+        ok, reason = classify(
+            "category: GTA 6\ntitle: GTA 6 stream", "NARAKA BLADEPOINT",
+            require_screen_text=True, expected_game="gta6", verified_source=True,
+        )
+        self.assertFalse(ok)
+        self.assertIn("Naraka", reason)
+
     def test_vice_city_counts_as_gta_6(self):
         ok, _ = classify("Vice City beach at night", "")
         self.assertTrue(ok)

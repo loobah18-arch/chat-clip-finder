@@ -251,8 +251,10 @@
     "time_et": "2026-12-29 16:19",
     "target_slot_ist": "00:00",
     "game": "valorant",
-    "views_24h": null,
-    "status": "uploaded"
+    "views_24h": 5,
+    "status": "uploaded",
+    "views_estimated": false,
+    "views_age_hours": 24.35
   },
   {
     "video_id": "linTPA8ihoM",

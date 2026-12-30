@@ -314,15 +314,15 @@ def make(rank, kind, phrase, streamer="", game="none", fixed_hook="", seed=None)
     # message and name, or drops the sticker. No invented handles or likes.
     ig_comment = None
     if game in ("gta6", "gta"):
-        options = GTA6_TITLES.get(kind) or GTA6_TITLES[None]
-        pick = rnd.choice(options)
-        if clean_handle and rnd.random() < 0.40:
-            pick = f"@{clean_handle}: {pick}"
-        base = pick
+        base = rnd.choice(GTA6_TITLES.get(kind) or GTA6_TITLES[None])
         tags = GTA6_TAGS
     else:
-        base = f"{who + ': ' if who else ''}{_tc(hook)}"
+        base = _tc(hook)
         tags = GENERIC_TAGS
+    if clean_handle:
+        suffix = f" — @{clean_handle}"
+        if len(base + suffix) <= 86:
+            base += suffix
     emoji = {"laugh": " 💀", "hype": " 🔥", "shock": " 😳", "game": " 🚨"}.get(kind, "")
     title = (base + emoji)[:90]
     credit_line = f"Credit: @{clean_handle} (go follow!)" if clean_handle else ""
@@ -567,9 +567,10 @@ def ground_to_clip(meta, words=None, chat_messages=None, source_title="", stream
         else:
             base_title = rnd.choice(GENERIC_THEME_TITLES[theme["name"]]).format(game=game_tag or "This Game")
         if clean_handle and clean_handle.lower() not in base_title.lower():
-            updated["title"] = f"@{clean_handle}: {base_title}{emoji}"[:90]
-        else:
-            updated["title"] = f"{base_title}{emoji}"[:90]
+            suffix = f" — @{clean_handle}"
+            if len(base_title + suffix + emoji) <= 90:
+                base_title += suffix
+        updated["title"] = f"{base_title}{emoji}"[:90]
     elif quote:
         updated["title"] = describe_quote_title(quote, clean_handle, game_tag, kind, emoji)
 

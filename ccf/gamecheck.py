@@ -314,10 +314,16 @@ def screen_is_gameplay(video_path):
 
 
 def classify(meta_text: str = "", on_screen: str = "", ocr_available: bool = True,
-             require_screen_text: bool = False, expected_game: str = "gta6"):
+             require_screen_text: bool = False, expected_game: str = "gta6",
+             verified_source: bool = False):
     """Decide from evidence alone. Returns (ok, reason).
 
     Pure function: no ffmpeg, no OCR, no network - so it can be unit tested.
+
+    Real GTA 6 gameplay does not print "GTA 6" anywhere on screen, so a strict
+    on-screen marker check rejects genuine streams. A Twitch category or title
+    that names the game (verified_source) counts as evidence as long as neither
+    the metadata nor the OCR frames name another game.
     """
     profile = resolve_game_profile(expected_game)
     if profile is None:
@@ -338,6 +344,8 @@ def classify(meta_text: str = "", on_screen: str = "", ocr_available: bool = Tru
 
     if on_screen_hit:
         return True, f"confirmed on screen ({on_screen_hit.group(0)!r})"
+    if require_screen_text and verified_source and meta_hit:
+        return True, f"verified source names {label} ({meta_hit.group(0)!r}) and no other game"
     if require_screen_text:
         if not ocr_available:
             return False, "on-screen check unavailable, and this source needs it"
@@ -347,17 +355,22 @@ def classify(meta_text: str = "", on_screen: str = "", ocr_available: bool = Tru
     return False, f"could not confirm {label} footage"
 
 
-def verify_clip(video_path, require_screen_text: bool = False, expected_game: str = "gta6"):
+def verify_clip(video_path, require_screen_text: bool = False, expected_game: str = "gta6",
+                extra_meta: str = "", verified_source: bool = False):
     """(ok, reason) for a downloaded clip. Fail-closed."""
     path = Path(video_path)
     if not path.is_file() or path.stat().st_size < 1000:
         return False, "clip missing or empty"
     available = can_read_screen_text()
+    meta = metadata_text(path)
+    if extra_meta:
+        meta = f"{meta}\n{extra_meta}" if meta else str(extra_meta)
     ok, reason = classify(
-        metadata_text(path),
+        meta,
         screen_text(path) if available else "",
         ocr_available=available,
         require_screen_text=require_screen_text,
         expected_game=expected_game,
+        verified_source=verified_source,
     )
     return ok, reason

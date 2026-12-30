@@ -92,6 +92,10 @@ def parse_args(argv=None):
     p.add_argument("--credit", default="")
     p.add_argument("--out", default="clips")
     p.add_argument("--min-height", type=int, default=720, help="Minimum source video height (default 720)")
+    p.add_argument("--source-title", default="",
+                   help="source stream/video title, used as game evidence and for the other-game veto")
+    p.add_argument("--source-verified", action="store_true",
+                   help="source category/title was already verified as the target --game")
     p.add_argument("--game-windows", default="",
                    help="comma-separated VOD seconds where viewers clipped this game; spikes must be near one")
     p.add_argument("--window-radius", type=int, default=600,
@@ -338,7 +342,15 @@ def main(argv=None):
             # Last-resort pass (CCF_RELAX_GAMECHECK=1): metadata may confirm the
             # game, but anything showing another game on screen is still rejected.
             strict = not a.game_windows and os.environ.get("CCF_RELAX_GAMECHECK") != "1"
-            ok_game, game_reason = gamecheck.verify_clip(piece, require_screen_text=strict, expected_game=a.game)
+            meta_extra = a.source_title or ""
+            if a.source_verified:
+                profile = gamecheck.resolve_game_profile(a.game)
+                if profile:
+                    meta_extra = f"category: {profile['label']}\n{meta_extra}"
+            ok_game, game_reason = gamecheck.verify_clip(
+                piece, require_screen_text=strict, expected_game=a.game,
+                extra_meta=meta_extra, verified_source=a.source_verified,
+            )
             if not ok_game and a.game_windows and "footage is" not in game_reason:
                 ok_game, game_reason = True, "inside a stretch viewers clipped as " + a.game
             if not ok_game:

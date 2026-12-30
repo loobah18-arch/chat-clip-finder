@@ -187,6 +187,10 @@ class TestChatClipFinder(unittest.TestCase):
         self.assertNotEqual(a["title"], b["title"])
         self.assertIn("GTA6", a["tags"])
         self.assertEqual(a["credit"], "@kai")
+        # Streamer credit goes at the end, never as a leading "@handle:" prefix.
+        self.assertFalse(a["title"].startswith("@"))
+        self.assertFalse(b["title"].startswith("@"))
+        self.assertIn("@kai", a["title"])
 
     def test_ground_to_clip_matches_heist_scene_and_avoids_wrong_pronouns(self):
         from ccf import titles

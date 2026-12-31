@@ -268,5 +268,16 @@
     "status": "uploaded",
     "views_estimated": false,
     "views_age_hours": 24.1
+  },
+  {
+    "video_id": "VHyAHj08y4w",
+    "title": "@zwebackhd: Wait Until the Container Opens in GTA 6 💀",
+    "timestamp": "2026-12-31T21:02:30.565020+00:00",
+    "time_ist": "2027-01-01 02:32",
+    "time_et": "2026-12-31 16:02",
+    "target_slot_ist": "00:00",
+    "game": "gta6",
+    "views_24h": null,
+    "status": "uploaded"
   }
 ]

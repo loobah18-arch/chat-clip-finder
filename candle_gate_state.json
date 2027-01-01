@@ -14,10 +14,10 @@
       "can_upload": true,
       "requires_spacing_sleep": false,
       "spacing_sleep_seconds": 0,
-      "elapsed_hours": 24.24,
+      "elapsed_hours": 21.45,
       "min_spacing_hours": 18.0,
       "remaining_hours": 0.0,
-      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 24.2h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
+      "recommendation": "\u2705 18-Hour Spacing Cleared: Active video has been up for 21.5h (>= 18h). Evaluating performance under Layer 1 & Layer 2."
     },
     "layer1": {
       "layer": 1,
@@ -25,24 +25,24 @@
       "can_upload": true,
       "requires_timer": false,
       "timer_seconds": 3600,
-      "total_views": 2,
-      "elapsed_hours": 24.24,
+      "total_views": 1,
+      "elapsed_hours": 21.45,
       "threshold_views": 2000,
       "window_hours": 24.0,
-      "is_early_window": false,
+      "is_early_window": true,
       "has_early_momentum": false,
       "is_near_threshold": false,
-      "recommendation": "Video is past the initial 24h window (24.2h elapsed). Layer 1 passed; evaluating under Layer 2."
+      "recommendation": "Video has 1 views in 21.5h (< 2,000 threshold). Layer 1 cleared; evaluating under Layer 2."
     },
     "layer2": {
       "decision": "UPLOAD_CLEARED",
       "can_upload": true,
-      "consecutive_hours_below": 22,
+      "consecutive_hours_below": 23,
       "required_hours": 24,
       "threshold": 2500,
       "current_hourly_rate": 0,
       "peak_hourly_rate": 32,
-      "total_candles": 22,
+      "total_candles": 23,
       "recommendation": "Active Short velocity (0 views/hr, peak: 32/hr) is below 2,500 views/hr threshold. Cleared to upload next video."
     }
   },
@@ -68,14 +68,15 @@
     0,
     0,
     0,
+    0,
     0
   ],
   "last_snapshot": {
-    "video_id": "linTPA8ihoM",
-    "title": "@Nezba: Wait Until the Container Opens in GTA 6 \ud83d\udea8 #Shorts",
-    "total_views": 2,
-    "timestamp": "2026-12-31T21:02:29.052160+00:00",
+    "video_id": "VHyAHj08y4w",
+    "title": "@zwebackhd: Wait Until the Container Opens in GTA 6 \ud83d\udc80 #Shorts",
+    "total_views": 1,
+    "timestamp": "2027-01-01T18:30:00.631050+00:00",
     "hourly_velocity": 0,
-    "elapsed_hours": 24.24
+    "elapsed_hours": 21.45
   }
 }
